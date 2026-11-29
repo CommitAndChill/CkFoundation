@@ -712,6 +712,31 @@ Stamped (via `UCk_Utils_EditorSelectionOwner_UE::Request_SetupEntityWithEditorSe
 
 `FTag_EditorOnlyEntity` is consumed by editor-only processor view filters (the `CK_IF_EDITOR_ONLY_ENTITY` shorthand) and by `TIgnoreInEditor<>` dispatch in `TProcessor::DoTick` (the runtime view EXCLUDES the tag, the editor view REQUIRES it). It is stamped on the editor subsystem's transient entity in `CkEcsEditor_Subsystem.cpp`.
 
+### A client's destroy cascade spares replicas
+
+On a client, `Request_DestroyEntity` does not cascade into a lifetime dependent that is a replica with a live
+driver (`ck::entity_replication_driver::Get_IsReplicaWithLiveDriver`): it carries
+`ck::FFragment_EntityReplicationDriver_Replica` (stamped when its driver commits construction), that driver is
+neither garbage nor unreachable and still names it, and the driver's host actor (`GetTypedOuter<AActor>()`) is
+valid, not being destroyed, and has begun play. The server destroys every replicated entity through its own driver,
+and that destroy (`PreDestroyFromReplication` / `BeginDestroy`) is what destroys the replica, so the cascade must not
+kill an entity the server moved under another owner before this owner's destroy arrived. The host-actor terms exist
+because a client-local `EndPlay` of that actor (streaming out, tear-off) leaves the child drivers alive with no destroy
+coming, and each replica strong-roots its own driver, so a spared replica would leak. A driver whose host actor has
+not begun play yet (its first notify runs before the actor's `PostNetInit` in the same Iris batch) is not spared,
+which is the pre-change behaviour. Every other dependent cascades as before; the replica marker is only stamped by a
+client OnRep, so a host or standalone cascade is unchanged.
+
+Spared dependents are recorded on the dying owner (`ck::FFragment_EntityLifetime_SparedDependents`). In the owner's
+Teardown phase (`FProcessor_EntityLifetime_DestructionPhase_Teardown`, before the Teardown tag is added, while the
+owner is still a valid entity), each recorded dependent that still names it as owner and has not reached EndPlay is
+moved with the ordinary `Request_TransferLifetimeOwner` to its published owner if this client has it and is not
+destroying it, otherwise to the transient entity. A dependent already in EndPlay reaches Teardown in the same pass and
+is destroyed with the owner. So no spared replica is ever left under an owner that is past Teardown.
+
+`Request_TransferLifetimeOwner` publishes the move to clients when it runs on the host: see "Published lifetime owner"
+under Networking.
+
 ### Destroy-entity replicated-object cleanup
 
 `FProcessor_EntityLifetime_DestroyEntity` requires BOTH `FTag_Replicated` and `UCk_Utils_ReplicatedObjects_UE::Has`. The tag alone is not enough: a restored husk (e.g. an orphan SM-graph entity cascade-destroyed when its restored sub-SM is reconciled) can carry the tag without `FFragment_ReplicatedObjects_Params`, and a husk with nothing to clean up would trip the `Get<...>` ensure.
@@ -841,7 +866,36 @@ Replication fragments and the Iris driver live in `Net/`. `CkNet_Fragment_Data.h
 
 Flag: `ECk_Replication` — set per-EntityScript's `_Replication` property. Defaults to `Replicates`.
 
-Use `ECk_Processor_NetModePolicy` (see `CkProcessor_NetModePolicy.h`) to gate a processor to server-only, client-only, or both.
+Gate a processor by net mode with the `NetModeRequirement` trait, read in `Scheduler/CkProcessorTraits.inl.h`:
+`static constexpr auto NetModeRequirement = ECk_ProcessorNetModeRequirement::AuthorityOnly;` (`All`, `CosmeticOnly`,
+`AuthorityOnly`, `ClientOnly`; the enum is in `Processor/CkProcessor_NetModePolicy.h`).
+
+### Published lifetime owner
+
+The wire can only name an entity that has a replication driver, so the owner a client builds a replicated entity
+under is `UCk_Utils_EntityReplicationDriver_UE::Get_PublishedOwningEntityDriver`: the driver of the nearest
+driver-bearing entity on its CURRENT lifetime chain, excluding itself, or its own driver for "world" (the client uses
+the transient entity). All three establishment paths (`Request_TryBuildAndReplicate`, `Request_TryReplicateExisting`,
+`Request_Replicate`) write it, and the EntityScript replicate processor resolves it when it writes, not when the
+entity was spawned. A client's lifetime owner is therefore the nearest REPLICATED ancestor and can differ from the
+server's exact owner (an item under the player, not under the driverless inventory entity); code that needs the exact
+parent on a client must read the feature's own replicated data.
+
+On the host, `Request_TransferLifetimeOwner` ends by calling `Request_PublishLifetimeOwner` (skipped when the entity or
+the new owner is being destroyed). It rewrites `_OwningEntityDriver` on the moved entity's driver, or on each first
+driver-bearing descendant when it has none, and when `_IsOwningEntityDriverDependentOnThis` was set it clears it and
+lowers the previous owner's expected dependent count only where the child was counted there: always for an
+EntityScript (the bump taken while that owner was JustCreated), and for a Generic child only once the previous owner
+had published its own data (its establishment walk). A client OnRep after construction (the driver's explicit
+constructed state, `_ReplicationDataKind`) first reconciles its synced count, decrementing the owner it incremented
+if the flag is now clear or the published owner changed (including an A -> B -> A change coalesced on the wire), and
+then follows the published owner with `Request_TransferLifetimeOwner`; a null or not-yet-present owner is
+unresolved, never the world, and the entity keeps its owner. If the lowered expected count reaches a client before
+the child's rewrite, the previous owner's replication-complete can fire one dependent early.
+
+A null owner at a driver's FIRST notify is an ordinary arrival order (the owner can be hosted on another root): the
+driver waits without constructing and relies on Iris notifying again when the reference maps. The first wait logs
+once at `Log`; there is no stall watchdog for it yet.
 
 ### Replicated fragment containers — deferred dispatch
 
@@ -942,6 +996,10 @@ the saved row onto.
 **Wire:** `UCk_Fragment_EntityReplicationDriver_Rep` is a replicated UObject registered via `AddReplicatedSubObject()` as a sub-object of the outermost remote-authority Actor of the nearest bridged entity in its ownership chain.
 
 **Client (actorless scripts only; an Actor entity links through its bridge, § Actor entities):** the spawn call detects Replicated + Client net mode, creates a PENDING entity on the owner and returns a PendingEntityScript handle the caller binds `Promise_OnConstructed()` to. On receive, `OnRep_ReplicationData_EntityScript()` picks the lifetime owner (self-referencing → the transient entity, otherwise the replicated parent), adds `TWeakObjectPtr<UWorld>` directly (the ownership chain may not resolve to a World yet) and calls `UCk_Utils_EntityScript_UE::Add()`. The client SpawnProcessor then runs with the replication block skipped, and the FinishConstruction processor broadcasts OnConstructed on the real entity, checks the lifetime owner for `FFragment_PendingReplication`, consumes the matching pending entity (FIFO by class), re-broadcasts OnConstructed on it with the real handle as payload, and destroys it.
+
+- **Matching is within replication precision, not bit equality.** A spawn param the client derives from replicated inputs (a shelf transform composed from its replicated gondola's) and the authority's value after its own trip through Iris differ in the last bits: `FUnitQuatNetSerializer` rebuilds W from X/Y/Z, measured at 2-3e-16 on a quaternion component. `Get_AreSpawnParamsMatching` compares through `UCk_Utils_Reflection_UE::Get_ArePropertyValuesNearlyEqual` at `UE_KINDA_SMALL_NUMBER`: floats nearly equal, `FVector`/`FQuat` (sign-insensitive)/`FRotator`/`FTransform` through their tolerant `Equals`, other structs without a native `Identical` and arrays element-wise, everything else exactly. A value a quantizing type carries (`FVector_NetQuantize`) is still compared exactly and can still miss.
+- **Inside the callback the payload is the REAL entity, not the one the spawner was handed.** A consumer that keyed per-spawn data on `Get_EntityUnderConstruction()` looks it up with `UCk_Utils_PendingEntityScript_UE::Get_PendingHandle_ForConstructed(InConstructed)`: the matched pending entity on a client (read from `FFragment_EntityScript_MatchedPendingEntity`, stamped only for the re-broadcast), the entity itself elsewhere.
+- **A failed match is reported, not waited on forever.** When `FProcessor_EntityScript_PendingReplicationRetry` gives up (10s, 2s Shipping) and the lifetime owner still holds pending spawns of the class, it warns once per owner and class, naming the owner, class and each pending spawn's first differing param with both values. It is a Warning rather than an ensure only because BusterBlock still has known failed matches (spawner-injected values that never reach a client, multiplayer follow-up 38). With no pending spawn of the class it is the ordinary unpredicted spawn and logs at `Verbose`. Pending entities are not destroyed and the promises are not failed there: `Promise_OnConstructed` has no failure channel.
 
 **Link the Actor BEFORE any path that can add a driver.** A ReplicationDriver's Outer is chain-walked to a replicated actor AT ADD TIME, so a driver added before this entity owned an actor would be Outer'd to an ancestor's actor. The spawn processor's admission gate links an Actor entity (`DoLink`) before its pre-Construct `TryAdd`, so the order holds by construction. The client receive path still uses pending-entity matching for actorless scripts; an Actor entity never does (`FProcessor_EntityScript_FinishConstruction` returns before the pending-replication block for a bridged entity).
 
