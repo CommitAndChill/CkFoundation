@@ -82,6 +82,14 @@ namespace ck
         const auto TransientHandle = UCk_Utils_EntityLifetime_UE::Get_TransientEntity(InRegistry);
         _Instance->Set_Handle(TransientHandle);
 
+        auto* OwningWorld = UCk_Utils_EntityLifetime_UE::Get_WorldForEntity(TransientHandle);
+        CK_ENSURE_IF_NOT(ck::IsValid(OwningWorld),
+            TEXT("Script processor [{}] has no owning World for its registry; refusing to run it against another world"),
+            InDevClass)
+        { _Disabled = true; return; }
+
+        _Instance->Set_CurrentWorld(OwningWorld);
+
         _Instance->Configure(_Query);
 
         const auto AdmissionSucceeded = NOT _Query._AdmissionFailed;
