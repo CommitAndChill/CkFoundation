@@ -83,6 +83,7 @@ namespace ck_entity_replication_driver_utils
     {
         return ck::IsValid(InOwningEntityDriver)
             && InOwningEntityDriver != InDriver
+            && NOT InOwningEntityDriver->Get_HasPublishedReplicationData()
             && InOwningEntityDriver->Get_AssociatedEntity().Has<ck::FTag_EntityJustCreated>();
     }
 
