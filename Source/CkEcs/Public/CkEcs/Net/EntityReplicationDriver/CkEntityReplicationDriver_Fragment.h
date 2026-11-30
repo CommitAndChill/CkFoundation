@@ -221,6 +221,9 @@ public:
     Get_OwningEntityDriver() const -> UCk_Fragment_EntityReplicationDriver_Rep*;
 
     auto
+    Get_HasPublishedReplicationData() const -> bool;
+
+    auto
     Request_PublishOwningEntityDriver(
         UCk_Fragment_EntityReplicationDriver_Rep* InOwningEntityDriver) -> void;
 

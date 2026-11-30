@@ -617,6 +617,14 @@ auto
 
 auto
     UCk_Fragment_EntityReplicationDriver_Rep::
+    Get_HasPublishedReplicationData() const
+    -> bool
+{
+    return _ReplicationDataKind != ECk_EntityReplicationDriver_DataKind::None;
+}
+
+auto
+    UCk_Fragment_EntityReplicationDriver_Rep::
     Request_PublishOwningEntityDriver(
         UCk_Fragment_EntityReplicationDriver_Rep* InOwningEntityDriver)
     -> void
