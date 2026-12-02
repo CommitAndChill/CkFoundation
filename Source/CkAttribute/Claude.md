@@ -102,6 +102,11 @@ The non-obvious constraints the code cannot state for itself (recorded 2026-07-2
   own declarations never reach a descriptor, so without the alias on the composite the pump loop skips it
   entirely. Applies to `TProcessor_Attribute_FireSignals_CurrentMinMax`, `_MinMaxClamp`,
   `_RecomputeAll_CurrentMinMax`, `TProcessor_AttributeModifier_ComputeAll_CurrentMinMax`.
+- **The same four composites settle again at the end of `FGroup_DeferredApply` (`LocalSettleAfter`), triggered by
+  RecomputeAll's `FTag_RecomputeFinalValue`, the only marker a write raises directly.** `Replicate_All` skips an
+  attribute still marked for recompute and runs once per frame, so a write made after the attribute slot was
+  published a frame late, and one made on every frame was never published. Pinned by
+  `Ck.Attribute.Net.AS_Byte_WrittenEveryFrameReachesClient`.
 - `TProcessor_Attribute_Refill_Impl` carries `TExclude<FFragment_RefillAccumulator>` to keep the plain-refill
   query disjoint from the accumulated-refill one. Without it both match the same entity and the refill-target
   lookup ensures at runtime.
