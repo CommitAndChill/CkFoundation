@@ -65,6 +65,13 @@ namespace ck
         TMap<FGameplayTag, int64> _NextByGroup;
     };
 
+    // The archetype spawn-params reports already logged in one world. Lives in the registry's ctx, so a report repeats
+    // per world rather than once per process.
+    struct FCtx_EntityScript_ArchetypeSpawnParamsReports
+    {
+        TSet<FString> _Reported;
+    };
+
     // --------------------------------------------------------------------------------------------------------------------
 
     struct FFragment_EntityScript_PendingReplicationRetryTimestamp
