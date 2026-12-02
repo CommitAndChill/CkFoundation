@@ -609,6 +609,7 @@ namespace ck
             typename T_DerivedAttribute<ECk_MinMaxCurrent::Max>::FTag_FireSignals_ValueChanged,
             typename T_DerivedAttribute<ECk_MinMaxCurrent::Current>::FTag_FireSignals_MinClamped,
             typename T_DerivedAttribute<ECk_MinMaxCurrent::Current>::FTag_FireSignals_MaxClamped>;
+        using LocalSettleAfter = FGroup_DeferredApply;
 
         template <ECk_MinMaxCurrent T_Component>
         using TValueChangedProcessorType = detail::TProcessor_Attribute_FireSignals_ValueChanged<
@@ -692,6 +693,7 @@ namespace ck
         using RegistryType = FCk_Registry;
 
         using MarkedDirtyBy = TTag_Attribute_MayRequireClamping<typename T_DerivedAttribute<ECk_MinMaxCurrent::Current>::HandleType>;
+        using LocalSettleAfter = FGroup_DeferredApply;
 
     public:
         explicit
@@ -728,6 +730,9 @@ namespace ck
             typename T_DerivedAttributeModifier<ECk_MinMaxCurrent::Current>::AttributeFragmentType::FTag_RecomputeFinalValue,
             typename T_DerivedAttributeModifier<ECk_MinMaxCurrent::Min>::AttributeFragmentType::FTag_RecomputeFinalValue,
             typename T_DerivedAttributeModifier<ECk_MinMaxCurrent::Max>::AttributeFragmentType::FTag_RecomputeFinalValue>;
+        // A write after the attribute slot is published the frame it is made; see CkAttribute/CLAUDE.md.
+        using LocalSettleAfter = FGroup_DeferredApply;
+        static constexpr auto LocalSettleTrigger = true;
 
         template <ECk_MinMaxCurrent T_Component>
         using TInternalProcessorType = detail::TProcessor_Attribute_RecomputeAll<
@@ -773,6 +778,7 @@ namespace ck
             typename T_DerivedAttributeModifier<ECk_MinMaxCurrent::Current>::FTag_ComputeResult,
             typename T_DerivedAttributeModifier<ECk_MinMaxCurrent::Min>::FTag_ComputeResult,
             typename T_DerivedAttributeModifier<ECk_MinMaxCurrent::Max>::FTag_ComputeResult>;
+        using LocalSettleAfter = FGroup_DeferredApply;
 
         template <ECk_MinMaxCurrent T_Component>
         using TInternalProcessorType = detail::TProcessor_AttributeModifier_ComputeAll<T_DerivedAttributeModifier<T_Component>>;
