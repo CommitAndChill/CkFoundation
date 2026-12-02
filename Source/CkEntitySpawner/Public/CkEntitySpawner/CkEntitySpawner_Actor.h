@@ -88,6 +88,9 @@ protected:
     auto
     Destroyed() -> void override;
 
+    auto
+    CheckForErrors() -> void override;
+
     // The proxy actors hosting the preview visuals are not attached, so the engine's attached-actor
     // selection propagation cannot reach them.
     auto
