@@ -24,6 +24,8 @@
 #include <Components/SceneComponent.h>
 #include <Engine/World.h>
 #include <Engine/Level.h>
+#include <Logging/MessageLog.h>
+#include <Misc/UObjectToken.h>
 #include <UObject/Package.h>
 
 // --------------------------------------------------------------------------------------------------------------------
@@ -196,6 +198,26 @@ auto
     // processors can clean them up on later scheduler ticks. Placement-undo cannot — see PreEditUndo.
     EditorOnly_DestroyEntity();
     Super::Destroyed();
+}
+
+auto
+    ACk_EntitySpawner_UE::
+    CheckForErrors()
+    -> void
+{
+    Super::CheckForErrors();
+
+    if (ck::Is_NOT_Valid(_EntityScript))
+    { return; }
+
+    const auto NonCarriedMembers = UCk_Utils_EntityScript_UE::Get_NonCarriedInstanceEdits(_EntityScript);
+    if (NonCarriedMembers.IsEmpty())
+    { return; }
+
+    FMessageLog{TEXT("MapCheck")}.Warning()
+        ->AddToken(FUObjectToken::Create(this))
+        ->AddToken(FTextToken::Create(FText::FromString(
+            UCk_Utils_EntityScript_UE::Get_NonCarriedInstanceEditsReport(_EntityScript, NonCarriedMembers))));
 }
 
 auto
