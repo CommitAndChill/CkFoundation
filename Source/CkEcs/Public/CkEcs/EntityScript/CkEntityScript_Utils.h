@@ -170,6 +170,20 @@ public:
         UCk_EntityScript_UE* InEntityScript,
         const FInstancedStruct& InSpawnParams) -> void;
 
+#if WITH_EDITOR
+    // The members of a replicating, per-entity archetype that differ from its class default and that its spawn params do
+    // not carry: a client rebuilds the script from the class default plus those params, so these values are host-only.
+    // A member marked meta = (CkNotSpawnParam) is host-only by design and never listed.
+    static auto
+    Get_NonCarriedInstanceEdits(
+        const UCk_EntityScript_UE* InArchetype) -> TArray<FString>;
+
+    static auto
+    Get_NonCarriedInstanceEditsReport(
+        const UCk_EntityScript_UE* InArchetype,
+        const TArray<FString>& InMemberNames) -> FString;
+#endif
+
     // Establishes entity-script replication for an already-constructed, driver-bearing entity on the authority:
     // resolves the owning driver, accounts for a just-created owner's dependent count, calls Request_Replicate and
     // marks it to fire OnDependentsReplicationComplete. Caller must ensure InHandle already has a driver fragment.

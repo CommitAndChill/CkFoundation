@@ -21,9 +21,12 @@
 #include "CkEcs/CkEcsLog.h"                       // load-gate spawn suppression Warning
 #include "CkEcs/Handle/CkDebugCallstack_Macros.h"
 #include "CkEcs/Subsystem/CkEcsWorld_Subsystem.h" // load-gate + spawn-window queries
+#include "CkEcs/Tag/CkTag_EditorOnly.h"
 
 #include <Engine/BlueprintGeneratedClass.h>
+#include <Engine/World.h>
 #include <UObject/ObjectPtr.h>
+#include <UObject/UnrealType.h>
 
 // --------------------------------------------------------------------------------------------------------------------
 
@@ -146,6 +149,306 @@ namespace ck_entity_script_utils
                 return {};
             }
         }
+    }
+
+    // ----------------------------------------------------------------------------------------------------------------
+
+    // The params generator emits F<ClassName>_SpawnParams for C++ and AngelScript script classes alike, and AngelScript
+    // registers a struct without its F when the next character is upper case. A Blueprint class has none, so it resolves
+    // to its nearest code ancestor's struct, which is flattened across that ancestor's hierarchy. Looked up by path so
+    // CkEcs need not link AngelscriptCode.
+    auto Get_SpawnParamsStruct(const UClass* InScriptClass) -> const UScriptStruct*
+    {
+        for (auto* Class = InScriptClass;
+             Class != nullptr && Class != UCk_EntityScript_UE::StaticClass();
+             Class = Class->GetSuperClass())
+        {
+            if (Cast<UBlueprintGeneratedClass>(Class) != nullptr)
+            { continue; }
+
+            auto StructName = ck::Format_UE(TEXT("F{}_SpawnParams"), Class->GetName());
+            if (FChar::IsUpper(StructName[1]))
+            { StructName.RightChopInline(1); }
+
+            const auto StructPath = ck::Format_UE(TEXT("/Script/Angelscript.{}"), StructName);
+            if (const auto* Struct = FindObject<UScriptStruct>(nullptr, *StructPath);
+                Struct != nullptr)
+            { return Struct; }
+        }
+
+        return nullptr;
+    }
+
+    auto Get_HasAnyField(const UScriptStruct* InStruct) -> bool
+    {
+        return static_cast<bool>(TFieldIterator<FProperty>{InStruct, EFieldIteratorFlags::IncludeSuper});
+    }
+
+    auto Get_ShouldDeriveSpawnParams(
+        const FCk_Handle& InLifetimeOwner,
+        const UCk_EntityScript_UE* InArchetype,
+        const FInstancedStruct& InSpawnParams) -> bool
+    {
+        if (InSpawnParams.IsValid())
+        { return false; }
+
+        if (InArchetype->Get_EffectiveReplication() != ECk_Replication::Replicates)
+        { return false; }
+
+        // The injector would write into the class default object every entity of a NotInstanced class shares.
+        if (InArchetype->Get_InstancingPolicy() == ECk_EntityScript_InstancingPolicy::NotInstanced)
+        { return false; }
+
+        return NOT InLifetimeOwner.Has<ck::FTag_EditorOnlyEntity>();
+    }
+
+    struct FSpawnParamsTypeMismatch
+    {
+        FString _Member;
+        FString _ScriptType;
+        FString _ParamsType;
+    };
+
+    // The inverse of UCk_Utils_EntityScript_UE::TryInjectEntityScriptSpawnParams. A member the struct names that the
+    // script lacks keeps the struct's default (code-authored classes may share a struct); one the script holds as
+    // another type is returned, because the injector copies by name and would write a stale struct's layout over it.
+    auto Make_SpawnParamsFromArchetype(
+        const UCk_EntityScript_UE* InArchetype,
+        const UScriptStruct* InParamsStruct,
+        TOptional<FSpawnParamsTypeMismatch>& OutTypeMismatch) -> FInstancedStruct
+    {
+        auto Params = FInstancedStruct{};
+        Params.InitializeAs(InParamsStruct);
+        auto* ParamsMemory = Params.GetMutableMemory();
+
+        for (TFieldIterator<FProperty> PropIt(InParamsStruct, EFieldIteratorFlags::IncludeSuper); PropIt; ++PropIt)
+        {
+            const auto* ParamsProp = *PropIt;
+
+            const auto& PropertyName = UCk_Utils_Reflection_UE::Get_SanitizedUserDefinedPropertyName(ParamsProp);
+            const auto* ScriptProp = UCk_Utils_Reflection_UE::Get_PropertyBySanitizedName(
+                const_cast<UCk_EntityScript_UE*>(InArchetype), PropertyName);
+
+            if (ck::Is_NOT_Valid(ScriptProp))
+            { continue; }
+
+            auto* ParamsPropAddr = ParamsProp->ContainerPtrToValuePtr<uint8>(ParamsMemory);
+            const auto* ScriptPropAddr = ScriptProp->ContainerPtrToValuePtr<uint8>(InArchetype);
+
+            if (const auto* ParamsWeakObjectProp = CastField<FWeakObjectProperty>(ParamsProp))
+            {
+                if (const auto* ScriptObjectProp = CastField<FObjectPropertyBase>(ScriptProp);
+                    ScriptObjectProp != nullptr && ScriptObjectProp->PropertyClass->IsChildOf(ParamsWeakObjectProp->PropertyClass))
+                {
+                    ParamsWeakObjectProp->SetObjectPropertyValue(
+                        ParamsPropAddr,
+                        ScriptObjectProp->GetObjectPropertyValue(ScriptPropAddr));
+                    continue;
+                }
+            }
+            else if (ParamsProp->SameType(ScriptProp))
+            {
+                ParamsProp->CopyCompleteValue(ParamsPropAddr, ScriptPropAddr);
+                continue;
+            }
+
+            OutTypeMismatch = FSpawnParamsTypeMismatch{PropertyName, ScriptProp->GetCPPType(), ParamsProp->GetCPPType()};
+            return {};
+        }
+
+        return Params;
+    }
+
+    struct FNotNameStableReference
+    {
+        const UObject* _Object = nullptr;
+    };
+
+    auto Find_NotNameStableReference(const UScriptStruct* InStruct, const void* InStructMemory) -> TOptional<FNotNameStableReference>;
+
+    auto Find_NotNameStableReference(const FProperty* InProperty, const void* InValue) -> TOptional<FNotNameStableReference>
+    {
+        // A soft reference travels as its path.
+        if (CastField<FSoftObjectProperty>(InProperty) != nullptr)
+        { return {}; }
+
+        if (const auto* ObjectProperty = CastField<FObjectPropertyBase>(InProperty))
+        {
+            if (const auto* Object = ObjectProperty->GetObjectPropertyValue(InValue);
+                Object != nullptr && NOT Object->IsSupportedForNetworking())
+            { return FNotNameStableReference{Object}; }
+
+            return {};
+        }
+
+        if (const auto* ArrayProperty = CastField<FArrayProperty>(InProperty))
+        {
+            auto Elements = FScriptArrayHelper{ArrayProperty, InValue};
+            for (auto Index = int32{0}; Index < Elements.Num(); ++Index)
+            {
+                if (auto Found = Find_NotNameStableReference(ArrayProperty->Inner, Elements.GetRawPtr(Index));
+                    Found.IsSet())
+                { return Found; }
+            }
+
+            return {};
+        }
+
+        if (const auto* StructProperty = CastField<FStructProperty>(InProperty))
+        { return Find_NotNameStableReference(StructProperty->Struct, InValue); }
+
+        return {};
+    }
+
+    auto Find_NotNameStableReference(const UScriptStruct* InStruct, const void* InStructMemory) -> TOptional<FNotNameStableReference>
+    {
+        for (TFieldIterator<FProperty> PropIt(InStruct, EFieldIteratorFlags::IncludeSuper); PropIt; ++PropIt)
+        {
+            for (auto ArrayIndex = int32{0}; ArrayIndex < PropIt->ArrayDim; ++ArrayIndex)
+            {
+                if (auto Found = Find_NotNameStableReference(*PropIt, PropIt->ContainerPtrToValuePtr<void>(InStructMemory, ArrayIndex));
+                    Found.IsSet())
+                { return Found; }
+            }
+        }
+
+        return {};
+    }
+
+    // ----------------------------------------------------------------------------------------------------------------
+
+    // Only a networked authority has a client to lose a value to.
+    auto Get_ShouldReportInWorldOf(const FCk_Handle& InLifetimeOwner) -> bool
+    {
+#if UE_BUILD_SHIPPING
+        return false;
+#else
+        const auto World = UCk_Utils_EntityLifetime_UE::Get_WorldForEntity(InLifetimeOwner);
+        if (ck::Is_NOT_Valid(World))
+        { return false; }
+
+        return World->IsNetMode(NM_ListenServer) || World->IsNetMode(NM_DedicatedServer);
+#endif
+    }
+
+    auto Request_MarkReported(FCk_Handle& InLifetimeOwner, const FString& InReportKey) -> bool
+    {
+        auto Registry = InLifetimeOwner.Get_RegistryView();
+        auto AlreadyReported = false;
+        Registry.SetContext<ck::FCtx_EntityScript_ArchetypeSpawnParamsReports>()._Reported.Add(InReportKey, &AlreadyReported);
+        return NOT AlreadyReported;
+    }
+
+    auto Get_ReportKey(const TCHAR* InReport, const UCk_EntityScript_UE* InArchetype, const FString& InMember) -> FString
+    {
+        return ck::Format_UE(TEXT("{}|{}|{}"), InReport, InArchetype->GetClass()->GetPathName(), InMember);
+    }
+
+    auto Request_ReportNothingSent(
+        FCk_Handle& InLifetimeOwner,
+        const UCk_EntityScript_UE* InArchetype,
+        const FString& InReportKey,
+        const FString& InWhy) -> void
+    {
+        if (NOT Get_ShouldReportInWorldOf(InLifetimeOwner))
+        { return; }
+
+        if (NOT Request_MarkReported(InLifetimeOwner, InReportKey))
+        { return; }
+
+        ck::ecs::Warning(TEXT("EntityScript [{}] placed by [{}]: {}; none of the archetype's values were sent"),
+            InArchetype->GetClass()->GetName(), InArchetype->GetPathName(), InWhy);
+    }
+
+#if WITH_EDITOR
+    auto Request_ReportNonCarriedInstanceEdits(
+        FCk_Handle& InLifetimeOwner,
+        const UCk_EntityScript_UE* InArchetype) -> void
+    {
+        if (NOT Get_ShouldReportInWorldOf(InLifetimeOwner))
+        { return; }
+
+        const auto NotYetReported = UCk_Utils_EntityScript_UE::Get_NonCarriedInstanceEdits(InArchetype).FilterByPredicate(
+        [&](const FString& InMember) -> bool
+        {
+            return Request_MarkReported(InLifetimeOwner, Get_ReportKey(TEXT("InstanceEdit"), InArchetype, InMember));
+        });
+
+        if (NotYetReported.IsEmpty())
+        { return; }
+
+        ck::ecs::Warning(TEXT("{}"), UCk_Utils_EntityScript_UE::Get_NonCarriedInstanceEditsReport(InArchetype, NotYetReported));
+    }
+
+    auto Get_IsInstanceEditCandidate(const FProperty* InProperty) -> bool
+    {
+        const auto* OwnerClass = InProperty->GetOwnerClass();
+        if (OwnerClass == nullptr ||
+            OwnerClass == UCk_EntityScript_UE::StaticClass() ||
+            NOT OwnerClass->IsChildOf(UCk_EntityScript_UE::StaticClass()))
+        { return false; }
+
+        if (InProperty->HasAnyPropertyFlags(CPF_Transient | CPF_DuplicateTransient | CPF_NonPIEDuplicateTransient))
+        { return false; }
+
+        if (CastField<FDelegateProperty>(InProperty) != nullptr || CastField<FMulticastDelegateProperty>(InProperty) != nullptr)
+        { return false; }
+
+        static const auto NotSpawnParamMetaData = FName{TEXT("CkNotSpawnParam")};
+        return NOT InProperty->HasMetaData(NotSpawnParamMetaData);
+    }
+#endif
+
+    auto Get_SpawnParamsFromArchetype(
+        FCk_Handle& InLifetimeOwner,
+        const UCk_EntityScript_UE* InArchetype) -> FInstancedStruct
+    {
+#if WITH_EDITOR
+        Request_ReportNonCarriedInstanceEdits(InLifetimeOwner, InArchetype);
+#endif
+
+        const auto* ParamsStruct = Get_SpawnParamsStruct(InArchetype->GetClass());
+        if (ParamsStruct == nullptr || NOT Get_HasAnyField(ParamsStruct))
+        { return {}; }
+
+        // ValidateRetainedSpawnParams would refuse the spawn outright; sending nothing keeps today's behaviour.
+        if (const auto Safety = ck::Analyze_UntracedStructSafety(ParamsStruct);
+            NOT Safety.IsGcIndependent())
+        {
+            Request_ReportNothingSent(InLifetimeOwner, InArchetype, Get_ReportKey(TEXT("Unretainable"), InArchetype, {}),
+                ck::Format_UE(TEXT("spawn params [{}] cannot be retained ({}: {})"),
+                    ParamsStruct->GetName(), Safety.FailurePath, Safety.FailureReason));
+            return {};
+        }
+
+        auto TypeMismatch = TOptional<FSpawnParamsTypeMismatch>{};
+        auto Params = Make_SpawnParamsFromArchetype(InArchetype, ParamsStruct, TypeMismatch);
+        if (TypeMismatch.IsSet())
+        {
+            Request_ReportNothingSent(InLifetimeOwner, InArchetype, Get_ReportKey(TEXT("TypeMismatch"), InArchetype, TypeMismatch->_Member),
+                ck::Format_UE(TEXT("member [{}] is [{}] on the script but [{}] in spawn params [{}] (stale generated params?)"),
+                    TypeMismatch->_Member, TypeMismatch->_ScriptType, TypeMismatch->_ParamsType, ParamsStruct->GetName()));
+            return {};
+        }
+
+        // All or nothing: a partial struct would overwrite a class default that works on the client today with null.
+        for (TFieldIterator<FProperty> PropIt(ParamsStruct, EFieldIteratorFlags::IncludeSuper); PropIt; ++PropIt)
+        {
+            for (auto ArrayIndex = int32{0}; ArrayIndex < PropIt->ArrayDim; ++ArrayIndex)
+            {
+                const auto Found = Find_NotNameStableReference(*PropIt, PropIt->ContainerPtrToValuePtr<void>(Params.GetMemory(), ArrayIndex));
+                if (NOT Found.IsSet())
+                { continue; }
+
+                const auto Member = UCk_Utils_Reflection_UE::Get_SanitizedUserDefinedPropertyName(*PropIt);
+                Request_ReportNothingSent(InLifetimeOwner, InArchetype, Get_ReportKey(TEXT("NotNameStable"), InArchetype, Member),
+                    ck::Format_UE(TEXT("member [{}] references [{}], which is not name-stable for networking"),
+                        Member, Found->_Object->GetPathName()));
+                return {};
+            }
+        }
+
+        return Params;
     }
 }
 
@@ -330,6 +633,10 @@ auto
 
         return FCk_Handle_PendingEntityScript{PendingEntity};
     }
+
+    // A client rebuilds a replicated script from its class default plus the spawn params, never from this archetype.
+    if (ck_entity_script_utils::Get_ShouldDeriveSpawnParams(InLifetimeOwner, InEntityScriptClassArchetype, InSpawnParams))
+    { InSpawnParams = ck_entity_script_utils::Get_SpawnParamsFromArchetype(InLifetimeOwner, InEntityScriptClassArchetype); }
 
     auto NewEntity = UCk_Utils_EntityLifetime_UE::Request_CreateEntity(InLifetimeOwner);
 
@@ -612,6 +919,78 @@ auto
         }
     }
 }
+
+#if WITH_EDITOR
+auto
+    UCk_Utils_EntityScript_UE::
+    Get_NonCarriedInstanceEdits(
+        const UCk_EntityScript_UE* InArchetype)
+    -> TArray<FString>
+{
+    if (ck::Is_NOT_Valid(InArchetype))
+    { return {}; }
+
+    if (InArchetype->Get_EffectiveReplication() != ECk_Replication::Replicates ||
+        InArchetype->Get_InstancingPolicy() == ECk_EntityScript_InstancingPolicy::NotInstanced)
+    { return {}; }
+
+    const auto* ScriptClass = InArchetype->GetClass();
+    const auto* ClassDefaults = ScriptClass->GetDefaultObject();
+
+    auto CarriedMembers = TSet<FString>{};
+    if (const auto* ParamsStruct = ck_entity_script_utils::Get_SpawnParamsStruct(ScriptClass);
+        ParamsStruct != nullptr)
+    {
+        for (TFieldIterator<FProperty> PropIt(ParamsStruct, EFieldIteratorFlags::IncludeSuper); PropIt; ++PropIt)
+        { CarriedMembers.Add(UCk_Utils_Reflection_UE::Get_SanitizedUserDefinedPropertyName(*PropIt)); }
+    }
+
+    // Each of the archetype and its class default owns its own instance of a default subobject, so those are compared
+    // by contents rather than by address.
+    constexpr auto CompareFlags = PPF_DeepCompareInstances;
+
+    auto NonCarried = TArray<FString>{};
+    for (TFieldIterator<FProperty> PropIt(ScriptClass, EFieldIteratorFlags::IncludeSuper); PropIt; ++PropIt)
+    {
+        const auto* Property = *PropIt;
+
+        if (NOT ck_entity_script_utils::Get_IsInstanceEditCandidate(Property))
+        { continue; }
+
+        auto Member = UCk_Utils_Reflection_UE::Get_SanitizedUserDefinedPropertyName(Property);
+        if (CarriedMembers.Contains(Member))
+        { continue; }
+
+        for (auto ArrayIndex = int32{0}; ArrayIndex < Property->ArrayDim; ++ArrayIndex)
+        {
+            if (NOT Property->Identical_InContainer(InArchetype, ClassDefaults, ArrayIndex, CompareFlags))
+            {
+                NonCarried.Add(MoveTemp(Member));
+                break;
+            }
+        }
+    }
+
+    return NonCarried;
+}
+
+auto
+    UCk_Utils_EntityScript_UE::
+    Get_NonCarriedInstanceEditsReport(
+        const UCk_EntityScript_UE* InArchetype,
+        const TArray<FString>& InMemberNames)
+    -> FString
+{
+    if (ck::Is_NOT_Valid(InArchetype))
+    { return {}; }
+
+    return ck::Format_UE(
+        TEXT("EntityScript [{}] placed by [{}] has instance-edited member(s) [{}] that are not spawn params. A client "
+             "rebuilds this script from class defaults plus spawn params, so these values exist on the host only. Mark "
+             "each member ExposeOnSpawn or move the value to the class defaults."),
+        InArchetype->GetClass()->GetName(), InArchetype->GetPathName(), FString::Join(InMemberNames, TEXT(", ")));
+}
+#endif
 
 auto
     UCk_Utils_EntityScript_UE::
