@@ -33,7 +33,8 @@ private:
 
     // Injected by ACk_EntitySpawner_UE; the name is the spawner's default-resolution target and
     // must not be changed.
-    UPROPERTY(EditAnywhere, Category = "Ck|2dGridSystem")
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ck|2dGridSystem",
+        meta = (AllowPrivateAccess = true, ExposeOnSpawn = true))
     FTransform SpawnTransform = FTransform::Identity;
 };
 
