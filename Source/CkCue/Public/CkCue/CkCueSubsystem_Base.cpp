@@ -16,6 +16,7 @@
 #include "CkEcs/EntityConstructionScript/CkEntity_ConstructionScript.h"
 
 #include "CkEcs/EntityScript/CkEntityScript_Utils.h"
+#include "CkEcs/Net/EntityReplicationDriver/CkEntityReplicationDriver_Fragment.h"
 #include "CkEcs/EntityBridge/CkEntityBridge_Utils.h"
 #include "CkEcs/Subsystem/CkEcsWorld_Subsystem.h"
 
@@ -139,6 +140,19 @@ namespace ck_cue_subsystem_base
             }
 
             ck::cue::Verbose(TEXT("Skipping cue [{}] - OwnerEntity is invalid (OwnerValidationPolicy = SkipIfInvalid)"), InCueName);
+            return {};
+        }
+
+        if (InOwnerEntity.Has_Any<ck::FTag_EntityReplicationDriver_AwaitingConstruction, ck::FFragment_Cue_PendingOwnerConstruction>())
+        {
+            if (NOT ValidateRetainedSpawnParams(InCueName, InSpawnParams))
+            { return {}; }
+
+            static auto NextArrivalIndex = uint64{0};
+            InOwnerEntity.AddOrGet<ck::FFragment_Cue_PendingOwnerConstruction>()._Cues.Add(ck::FCue_PendingExecution{
+                InCueName, InCueClass.Get(), InSpawnParams, InAuthenticatedPlayerOwner, ++NextArrivalIndex});
+
+            ck::cue::Verbose(TEXT("Deferred cue [{}] until its replica owner [{}] is constructed"), InCueName, InOwnerEntity);
             return {};
         }
 

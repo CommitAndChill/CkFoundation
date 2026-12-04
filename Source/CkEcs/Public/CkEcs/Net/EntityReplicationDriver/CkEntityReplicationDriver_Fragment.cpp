@@ -53,6 +53,9 @@ UCk_Fragment_EntityReplicationDriver_Rep::
     auto TransientHandle = UCk_Utils_EcsWorld_Subsystem_UE::Get_TransientEntity(World);
     auto RegistryView = TransientHandle.Get_RegistryView();
     _AssociatedEntity = UCk_Utils_EntityLifetime_UE::Request_CreateEntity(RegistryView);
+
+    if (World->IsNetMode(NM_Client))
+    { _AssociatedEntity.Add<ck::FTag_EntityReplicationDriver_AwaitingConstruction>(); }
 }
 
 auto
@@ -307,6 +310,8 @@ auto
     auto ThisAsWeakPtr = TWeakObjectPtr<ThisType>{this};
     const auto OnConstructionFinished = [ThisAsWeakPtr](FCk_Handle InHandle)
     {
+        InHandle.Try_Remove<ck::FTag_EntityReplicationDriver_AwaitingConstruction>();
+
         if (ck::Is_NOT_Valid(ThisAsWeakPtr))
         { return; }
 
@@ -503,6 +508,9 @@ auto
 {
     _ReplicationDataKind = InDataKind;
     _AssociatedEntity.Add<ck::FFragment_EntityReplicationDriver_Replica>(TWeakObjectPtr<ThisType>{this});
+
+    if (InDataKind != ECk_EntityReplicationDriver_DataKind::EntityScript)
+    { _AssociatedEntity.Try_Remove<ck::FTag_EntityReplicationDriver_AwaitingConstruction>(); }
 }
 
 auto
