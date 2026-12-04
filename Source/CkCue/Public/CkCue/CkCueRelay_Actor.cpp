@@ -14,6 +14,7 @@ namespace ck_cue_subsystem_base
     auto Get_CueSubsystemFromClass(TSubclassOf<UCk_CueSubsystem_Base_UE> InCueSubsystemClass) -> UCk_CueSubsystem_Base_UE*;
     auto ExecuteCueEntityScript(FCk_Handle InOwnerEntity, const FGameplayTag& InCueName, TSubclassOf<UCk_CueBase_EntityScript> InCueClass, const FInstancedStruct& InSpawnParams) -> FCk_Handle_PendingEntityScript;
     auto ExecuteCueForPlayer(UCk_CueExecutor_Subsystem_Base_UE* InExecutor, APlayerState* InPlayerState, const FGameplayTag& InCueName, const FInstancedStruct& InSpawnParams) -> FCk_Handle_PendingEntityScript;
+    auto TryMulticastCue_OnOwnerDriver(UCk_CueExecutor_Subsystem_Base_UE* InExecutor, const FCk_Handle& InOwnerEntity, const FGameplayTag& InCueName, const FInstancedStruct& InSpawnParams, bool InIsReliable, APlayerState* InExcludedPlayerState, bool InSkipServer) -> bool;
 }
 
 // --------------------------------------------------------------------------------------------------------------------
@@ -49,6 +50,10 @@ auto
         const FInstancedStruct& InSpawnParams)
     -> void
 {
+    if (ck_cue_subsystem_base::TryMulticastCue_OnOwnerDriver(
+            DoGetCueExecutorSubsystem(), InOwnerEntity, InCueName, InSpawnParams, false, nullptr, false))
+    { return; }
+
     Multicast_ExecuteCue(InOwnerEntity, InCueName, InSpawnParams);
 }
 
@@ -60,6 +65,10 @@ auto
         const FInstancedStruct& InSpawnParams)
     -> void
 {
+    if (ck_cue_subsystem_base::TryMulticastCue_OnOwnerDriver(
+            DoGetCueExecutorSubsystem(), InOwnerEntity, InCueName, InSpawnParams, true, nullptr, false))
+    { return; }
+
     Multicast_ExecuteCue_Reliable(InOwnerEntity, InCueName, InSpawnParams);
 }
 
@@ -133,6 +142,11 @@ auto
     -> void
 {
     auto OriginatingPlayerState = Cast<APlayerState>(GetOwner());
+
+    if (ck_cue_subsystem_base::TryMulticastCue_OnOwnerDriver(
+            DoGetCueExecutorSubsystem(), InOwnerEntity, InCueName, InSpawnParams, false, OriginatingPlayerState, InSkipServer))
+    { return; }
+
     Multicast_ExecuteCue_ExcludingSender(InOwnerEntity, InCueName, InSpawnParams, OriginatingPlayerState, InSkipServer);
 }
 
@@ -146,6 +160,11 @@ auto
     -> void
 {
     auto OriginatingPlayerState = Cast<APlayerState>(GetOwner());
+
+    if (ck_cue_subsystem_base::TryMulticastCue_OnOwnerDriver(
+            DoGetCueExecutorSubsystem(), InOwnerEntity, InCueName, InSpawnParams, true, OriginatingPlayerState, InSkipServer))
+    { return; }
+
     Multicast_ExecuteCue_ExcludingSender_Reliable(InOwnerEntity, InCueName, InSpawnParams, OriginatingPlayerState, InSkipServer);
 }
 

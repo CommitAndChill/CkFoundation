@@ -23,7 +23,12 @@
 #include <Engine/World.h>
 #include <Engine/LocalPlayer.h>
 
+#include <Engine/NetDriver.h>
 #include <Net/UnrealNetwork.h>
+
+#if UE_WITH_IRIS
+#include <Net/Iris/ReplicationSystem/ReplicationSystemUtil.h>
+#endif
 
 // --------------------------------------------------------------------------------------------------------------------
 
@@ -790,6 +795,120 @@ auto
     MarkFragmentDirty(NewEntry);
 
     return _Fragments._Items.Num() - 1;
+}
+
+// --------------------------------------------------------------------------------------------------------------------
+
+namespace ck::entity_relay
+{
+    namespace
+    {
+        auto
+            Get_Handlers()
+            -> TMap<const UScriptStruct*, FHandler>&
+        {
+            static TMap<const UScriptStruct*, FHandler> Handlers;
+            return Handlers;
+        }
+    }
+
+    auto
+        Register(
+            const UScriptStruct* InMessageStruct,
+            FHandler InHandler)
+        -> void
+    {
+        CK_ENSURE_IF_NOT(InMessageStruct != nullptr, TEXT("Cannot register an entity relay handler without a message struct"))
+        { return; }
+
+        CK_ENSURE_IF_NOT(NOT Get_Handlers().Contains(InMessageStruct),
+            TEXT("Entity relay message [{}] already has a handler; the first one is kept"), InMessageStruct->GetName())
+        { return; }
+
+        Get_Handlers().Add(InMessageStruct, MoveTemp(InHandler));
+    }
+
+    auto
+        Unregister(
+            const UScriptStruct* InMessageStruct)
+        -> void
+    {
+        Get_Handlers().Remove(InMessageStruct);
+    }
+
+    auto
+        Get_Target(
+            const FCk_Handle& InEntity)
+        -> FTarget
+    {
+        if (ck::Is_NOT_Valid(InEntity) || NOT InEntity.Has<TObjectPtr<UCk_Fragment_EntityReplicationDriver_Rep>>())
+        { return {}; }
+
+        auto* Driver = InEntity.Get<TObjectPtr<UCk_Fragment_EntityReplicationDriver_Rep>>().Get();
+        if (ck::Is_NOT_Valid(Driver))
+        { return {}; }
+
+#if UE_WITH_IRIS
+        auto* World = Driver->GetWorld();
+        if (ck::Is_NOT_Valid(World))
+        { return {}; }
+
+        auto* NetDriver = World->GetNetDriver();
+        if (ck::Is_NOT_Valid(NetDriver) || NOT NetDriver->IsUsingIrisReplication())
+        { return {}; }
+
+        if (NOT UE::Net::FReplicationSystemUtil::GetNetHandle(Driver).IsValid())
+        { return FTarget{ERoute::DriverNotReplicating, Driver}; }
+
+        return FTarget{ERoute::Driver, Driver};
+#else
+        return {};
+#endif
+    }
+}
+
+// --------------------------------------------------------------------------------------------------------------------
+
+auto
+    UCk_Fragment_EntityReplicationDriver_Rep::
+    Multicast_RelayToEntity_Implementation(
+        const FInstancedStruct& InMessage)
+    -> void
+{
+    DoRelayToEntity(InMessage);
+}
+
+auto
+    UCk_Fragment_EntityReplicationDriver_Rep::
+    Multicast_RelayToEntity_Reliable_Implementation(
+        const FInstancedStruct& InMessage)
+    -> void
+{
+    DoRelayToEntity(InMessage);
+}
+
+auto
+    UCk_Fragment_EntityReplicationDriver_Rep::
+    DoRelayToEntity(
+        const FInstancedStruct& InMessage) const
+    -> void
+{
+    const auto* Handler = ck::entity_relay::Get_Handlers().Find(InMessage.GetScriptStruct());
+    if (Handler == nullptr)
+    {
+        ck::ecs::Warning(TEXT("Driver [{}] got a relay message of [{}] that no module handles; dropped"),
+            GetPathName(), GetNameSafe(InMessage.GetScriptStruct()));
+        return;
+    }
+
+    if (ck::Is_NOT_Valid(_AssociatedEntity))
+    {
+        ck::ecs::Warning(TEXT("Driver [{}] got a relay message of [{}] with no entity; dropped"),
+            GetPathName(), GetNameSafe(InMessage.GetScriptStruct()));
+        return;
+    }
+
+    (*Handler)(this, _AssociatedEntity, InMessage);
 }
 
 // --------------------------------------------------------------------------------------------------------------------

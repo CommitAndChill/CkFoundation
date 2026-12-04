@@ -128,6 +128,32 @@ private:
 
 // --------------------------------------------------------------------------------------------------------------------
 
+class APlayerState;
+
+// A host-multicast cue as it travels on its owner's replication driver (ck::entity_relay).
+USTRUCT()
+struct CKCUE_API FCk_Cue_RelayMessage
+{
+    GENERATED_BODY()
+
+    UPROPERTY()
+    TSubclassOf<UCk_CueExecutor_Subsystem_Base_UE> ExecutorClass;
+
+    UPROPERTY()
+    FGameplayTag CueName;
+
+    UPROPERTY()
+    FInstancedStruct SpawnParams;
+
+    UPROPERTY()
+    TWeakObjectPtr<APlayerState> ExcludedPlayerState;
+
+    UPROPERTY()
+    bool SkipServer = false;
+};
+
+// --------------------------------------------------------------------------------------------------------------------
+
 UCLASS(Abstract)
 class CKCUE_API UCk_CueSubsystem_Base_UE : public UEngineSubsystem
 {
