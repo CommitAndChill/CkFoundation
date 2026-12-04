@@ -30,6 +30,9 @@ Don't reach into cue internals from feature modules — use the Audio/VFX/Object
 
 A cue class that needs its cues to begin in arrival order sets `_OrderingPolicy` on its class defaults (an entity-script
 policy, `CkEcs/Claude.md` § EntityScript, Ordered spawns). The order is the order the cues reached this machine.
+On a client, a cue that arrives before its owner's replica is built waits for it
+(`FFragment_Cue_PendingOwnerConstruction`, `CkCue_Processor.h`) and runs after a later cue aimed at an owner that is
+already built.
 
 ---
 
