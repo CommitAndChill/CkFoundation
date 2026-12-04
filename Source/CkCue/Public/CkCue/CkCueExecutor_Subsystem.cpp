@@ -12,7 +12,11 @@
 #include "CkEcs/EntityScript/CkEntityScript_Utils.h"
 #include "CkEcs/EntityBridge/CkEntityBridge_Utils.h"
 
+#include "CkEcs/Net/EntityReplicationDriver/CkEntityReplicationDriver_Fragment.h"
+
 #include <GameFramework/PlayerController.h>
+#include <GameFramework/PlayerState.h>
+#include <HAL/IConsoleManager.h>
 
 // --------------------------------------------------------------------------------------------------------------------
 
@@ -21,6 +25,7 @@ namespace ck_cue_subsystem_base
     auto Get_CueSubsystemFromClass(TSubclassOf<UCk_CueSubsystem_Base_UE> InCueSubsystemClass) -> UCk_CueSubsystem_Base_UE*;
     auto ExecuteCueEntityScript(FCk_Handle InOwnerEntity, const FGameplayTag& InCueName, TSubclassOf<UCk_CueBase_EntityScript> InCueClass, const FInstancedStruct& InSpawnParams) -> FCk_Handle_PendingEntityScript;
     auto ExecuteCueForPlayer(UCk_CueExecutor_Subsystem_Base_UE* InExecutor, APlayerState* InPlayerState, const FGameplayTag& InCueName, const FInstancedStruct& InSpawnParams) -> FCk_Handle_PendingEntityScript;
+    auto TryMulticastCue_OnOwnerDriver(UCk_CueExecutor_Subsystem_Base_UE* InExecutor, const FCk_Handle& InOwnerEntity, const FGameplayTag& InCueName, const FInstancedStruct& InSpawnParams, bool InIsReliable, APlayerState* InExcludedPlayerState, bool InSkipServer) -> bool;
 }
 
 // --------------------------------------------------------------------------------------------------------------------
@@ -336,6 +341,10 @@ auto
             return ck_cue_subsystem_base::DoExecuteLocal(this, InOwnerEntity, InCueName, InSpawnParams);
         }
 
+        if (ck_cue_subsystem_base::TryMulticastCue_OnOwnerDriver(this, InOwnerEntity, InCueName, InSpawnParams, IsReliable,
+                nullptr, InMulticastPolicy == ECk_Cue_MulticastPolicy::OtherClientsOnly))
+        { return {}; }
+
         auto Pending = Request_AcquireAnyChannel();
         UCk_Utils_PendingActorRelay_UE::Promise_OnAcquired(Pending,
             [OwnerEntity = InOwnerEntity, CueName = InCueName, SpawnParams = InSpawnParams, IsReliable, InMulticastPolicy]
@@ -468,3 +477,131 @@ auto
 
     return true;
 }
+
+// --------------------------------------------------------------------------------------------------------------------
+
+namespace ck_cue_subsystem_base
+{
+    static TAutoConsoleVariable<int32>
+        CVar_SendOnOwnerDriver(
+            TEXT("ck.Cue.SendOnOwnerDriver"),
+            1,
+            TEXT(
+                "1: a host-multicast cue travels on its owner's replication driver, so no client runs it before "
+                "the owner's replica exists. 0: every such cue travels on the cue relay."),
+            ECVF_Default);
+
+    auto
+        TryMulticastCue_OnOwnerDriver(
+            UCk_CueExecutor_Subsystem_Base_UE* InExecutor,
+            const FCk_Handle& InOwnerEntity,
+            const FGameplayTag& InCueName,
+            const FInstancedStruct& InSpawnParams,
+            bool InIsReliable,
+            APlayerState* InExcludedPlayerState,
+            bool InSkipServer)
+        -> bool
+    {
+        if (CVar_SendOnOwnerDriver.GetValueOnGameThread() == 0 || ck::Is_NOT_Valid(InExecutor))
+        { return false; }
+
+        const auto Target = ck::entity_relay::Get_Target(InOwnerEntity);
+
+        if (Target.Route == ck::entity_relay::ERoute::NoDriver)
+        { return false; }
+
+        if (Target.Route == ck::entity_relay::ERoute::DriverNotReplicating)
+        {
+            ck::cue::Warning(
+                TEXT("Cue [{}] on [{}]: its driver [{}] is not replicating yet (frame [{}]). Sent on the cue relay, "
+                     "so a client can receive it before the owner and skip it"),
+                InCueName, InOwnerEntity, GetNameSafe(Target.Driver), GFrameCounter);
+            return false;
+        }
+
+        auto Message = FCk_Cue_RelayMessage{};
+        Message.ExecutorClass = InExecutor->GetClass();
+        Message.CueName = InCueName;
+        Message.SpawnParams = InSpawnParams;
+        Message.ExcludedPlayerState = InExcludedPlayerState;
+        Message.SkipServer = InSkipServer;
+
+        ck::cue::Verbose(TEXT("Sending cue [{}] on the replication driver of [{}]"), InCueName, InOwnerEntity);
+
+        const auto Payload = FInstancedStruct::Make(Message);
+
+        if (InIsReliable)
+        { Target.Driver->Multicast_RelayToEntity_Reliable(Payload); }
+        else
+        { Target.Driver->Multicast_RelayToEntity(Payload); }
+
+        return true;
+    }
+
+    auto
+        HandleCueRelayMessage(
+            const UObject* InDriver,
+            const FCk_Handle& InOwnerEntity,
+            const FInstancedStruct& InMessage)
+        -> void
+    {
+        const auto& Message = InMessage.Get<FCk_Cue_RelayMessage>();
+
+        auto* World = InDriver->GetWorld();
+        if (ck::Is_NOT_Valid(World))
+        {
+            ck::cue::Warning(TEXT("Cue [{}] reached the driver of [{}], which has no world; dropped"),
+                Message.CueName, InOwnerEntity);
+            return;
+        }
+
+        auto* ExecutorClass = Message.ExecutorClass.Get();
+        CK_ENSURE_IF_NOT(ck::IsValid(ExecutorClass),
+            TEXT("Cue [{}] reached the driver of [{}] without a cue executor class"), Message.CueName, InOwnerEntity)
+        { return; }
+
+        auto* CueExecutorSubsystem = Cast<UCk_CueExecutor_Subsystem_Base_UE>(World->GetSubsystemBase(ExecutorClass));
+        CK_ENSURE_IF_NOT(ck::IsValid(CueExecutorSubsystem),
+            TEXT("CueExecutor subsystem [{}] is invalid when executing multicast cue [{}]"), GetNameSafe(ExecutorClass), Message.CueName)
+        { return; }
+
+        if (World->IsNetMode(NM_DedicatedServer) &&
+            CueExecutorSubsystem->Get_DedicatedServerPolicy() == ECk_Cue_DedicatedServerPolicy::CosmeticOnly)
+        { return; }
+
+        if (Message.SkipServer &&
+            (World->IsNetMode(NM_DedicatedServer) || World->IsNetMode(NM_ListenServer)))
+        {
+            ck::cue::Verbose(TEXT("Skipping cue [{}] on server (OtherClientsOnly policy)"), Message.CueName);
+            return;
+        }
+
+        if (World->IsNetMode(NM_Client))
+        {
+            auto LocalPC = World->GetFirstPlayerController();
+            if (ck::IsValid(LocalPC) && ck::IsValid(LocalPC->PlayerState) && LocalPC->PlayerState == Message.ExcludedPlayerState.Get())
+            {
+                ck::cue::Verbose(TEXT("Skipping cue [{}] on excluded client"), Message.CueName);
+                return;
+            }
+        }
+
+        DoExecuteLocal(CueExecutorSubsystem, InOwnerEntity, Message.CueName, Message.SpawnParams);
+    }
+
+    auto
+        Register_CueRelayHandler()
+        -> void
+    {
+        ck::entity_relay::Register(FCk_Cue_RelayMessage::StaticStruct(), &HandleCueRelayMessage);
+    }
+
+    auto
+        Unregister_CueRelayHandler()
+        -> void
+    {
+        ck::entity_relay::Unregister(FCk_Cue_RelayMessage::StaticStruct());
+    }
+}
+
+// --------------------------------------------------------------------------------------------------------------------

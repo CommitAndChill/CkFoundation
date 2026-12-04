@@ -8,6 +8,8 @@
 
 #include "CkEcs/Signal/CkSignal_Macros.h"
 
+#include <StructUtils/InstancedStruct.h>
+
 #include "CkEntityReplicationDriver_Fragment.generated.h"
 
 // --------------------------------------------------------------------------------------------------------------------
@@ -109,6 +111,41 @@ enum class ECk_EntityReplicationDriver_DataKind : uint8
 
 // --------------------------------------------------------------------------------------------------------------------
 
+// A message multicast on an entity's own replication driver cannot reach a machine before that entity's replica.
+// A module registers one handler per message struct.
+namespace ck::entity_relay
+{
+    using FHandler = TFunction<void(const UObject* InDriver, const FCk_Handle& InEntity, const FInstancedStruct& InMessage)>;
+
+    enum class ERoute : uint8
+    {
+        NoDriver,
+        DriverNotReplicating,
+        Driver
+    };
+
+    struct FTarget
+    {
+        ERoute Route = ERoute::NoDriver;
+        UCk_Fragment_EntityReplicationDriver_Rep* Driver = nullptr;
+    };
+
+    CKECS_API auto
+    Register(
+        const UScriptStruct* InMessageStruct,
+        FHandler InHandler) -> void;
+
+    CKECS_API auto
+    Unregister(
+        const UScriptStruct* InMessageStruct) -> void;
+
+    CKECS_API auto
+    Get_Target(
+        const FCk_Handle& InEntity) -> FTarget;
+}
+
+// --------------------------------------------------------------------------------------------------------------------
+
 // EntityScript replication pipeline (server spawn -> driver -> client OnRep -> FinishConstruction):
 // see the "EntityScript replication pipeline" section of CkEcs/CLAUDE.md.
 
@@ -131,6 +168,22 @@ public:
 public:
     auto
     Get_IsReplicationCompleteOnAllDependents() const -> bool;
+
+public:
+    UFUNCTION(NetMulticast, Unreliable)
+    void
+    Multicast_RelayToEntity(
+        const FInstancedStruct& InMessage);
+
+    UFUNCTION(NetMulticast, Reliable)
+    void
+    Multicast_RelayToEntity_Reliable(
+        const FInstancedStruct& InMessage);
+
+private:
+    auto
+    DoRelayToEntity(
+        const FInstancedStruct& InMessage) const -> void;
 
 private:
     auto
