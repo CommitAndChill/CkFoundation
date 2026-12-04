@@ -42,6 +42,10 @@ namespace ck
 
     CK_DEFINE_ECS_TAG(FTag_EntityReplicationDriver_FireOnDependentReplicationComplete);
 
+    // A client replica's entity from its driver's ctor until the driver commits it and, for an EntityScript, its
+    // Construct has run: valid, but with no lifetime owner or world before that.
+    CK_DEFINE_ECS_TAG(FTag_EntityReplicationDriver_AwaitingConstruction);
+
     // How long FireOnDependentReplicationComplete has been held by undrained fragments; past a threshold
     // the fire processor ensures LOUDLY naming the blocker, because an entry no dispatcher on this net
     // mode drains hangs every OnReplicationComplete consumer forever. Removed the moment the gate clears.
