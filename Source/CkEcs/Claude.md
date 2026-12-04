@@ -897,6 +897,19 @@ A null owner at a driver's FIRST notify is an ordinary arrival order (the owner 
 driver waits without constructing and relies on Iris notifying again when the reference maps. The first wait logs
 once at `Log`; there is no stall watchdog for it yet.
 
+### Messages on an entity's own driver (`ck::entity_relay`)
+
+`UCk_Fragment_EntityReplicationDriver_Rep::Multicast_RelayToEntity[_Reliable]` carries one `FInstancedStruct` to
+every machine that has the entity's driver. An RPC on an object cannot run on a client before that object exists
+there, so the message cannot arrive before the entity's replica, which a shared relay actor cannot promise. A module
+registers one handler per message struct at startup (`ck::entity_relay::Register`, a second registration for the
+same struct ensures and keeps the first) and removes it at shutdown. The sender calls `Get_Target(Entity)` and
+branches on its route: `NoDriver` (no driver, or the net driver is not Iris), `DriverNotReplicating` (the driver is
+not registered with the replication system yet) and `Driver`, the only route on which the multicast may be called.
+On receipt the driver looks the handler up by the message's struct and calls it with its entity; a message with no
+handler, or on a driver without an entity, is dropped with a Warning. First consumer: CkCue
+(`CkCue/Claude.md` section Transport).
+
 ### Replicated fragment containers — deferred dispatch
 
 Server-side writes go through `UCk_Utils_Net_UE::TryAddContainerFragment` / `TryUpdateContainerFragment` (host-gated) into a FastArray on the entity's `UCk_Fragment_EntityReplicationDriver_Rep`. Client-side application is fully deferred:
