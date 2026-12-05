@@ -175,6 +175,43 @@ auto
 
 auto
     UCk_Utils_ActorRelay_UE::
+    TryAcquire_Channel(
+        const UObject* InWorldContextObject,
+        FGameplayTag InGroupTag)
+    -> FCk_ActorRelay_ChannelResult
+{
+    CK_ENSURE_IF_NOT(ck::IsValid(InWorldContextObject),
+        TEXT("WorldContextObject is invalid when trying to acquire channel"))
+    { return {}; }
+
+    auto World = InWorldContextObject->GetWorld();
+
+    CK_ENSURE_IF_NOT(ck::IsValid(World),
+        TEXT("World is invalid when trying to acquire channel"))
+    { return {}; }
+
+    auto RelaySubsystem = World->GetSubsystem<UCk_ActorRelay_Subsystem_UE>();
+
+    CK_ENSURE_IF_NOT(ck::IsValid(RelaySubsystem),
+        TEXT("ActorRelay subsystem is invalid when trying to acquire channel"))
+    { return {}; }
+
+    auto GroupSubsystem = RelaySubsystem->Get_GroupSubsystem(InGroupTag);
+
+    CK_ENSURE_IF_NOT(ck::IsValid(GroupSubsystem),
+        TEXT("Cannot try to acquire channel: group subsystem for tag [{}] is invalid"), InGroupTag)
+    { return {}; }
+
+    auto Pending = GroupSubsystem->Request_AcquireChannel();
+
+    if (ck::Is_NOT_Valid(Pending))
+    { return {}; }
+
+    return GroupSubsystem->Try_ResolvePending(Pending);
+}
+
+auto
+    UCk_Utils_ActorRelay_UE::
     Request_AcquireChannel_ForPlayer(
         const UObject* InWorldContextObject,
         FGameplayTag InGroupTag,
