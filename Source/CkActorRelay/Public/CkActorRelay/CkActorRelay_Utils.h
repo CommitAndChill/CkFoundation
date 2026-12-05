@@ -62,6 +62,15 @@ public:
 
     UFUNCTION(BlueprintCallable,
               Category = "Ck|Utils|ActorRelay",
+              DisplayName = "[Ck][ActorRelay] Try Acquire Channel",
+              meta = (WorldContext = "InWorldContextObject"))
+    static FCk_ActorRelay_ChannelResult
+    TryAcquire_Channel(
+        const UObject* InWorldContextObject,
+        UPARAM(meta = (Categories = "ActorRelay")) FGameplayTag InGroupTag);
+
+    UFUNCTION(BlueprintCallable,
+              Category = "Ck|Utils|ActorRelay",
               DisplayName = "[Ck][ActorRelay] Acquire Channel For Player",
               meta = (WorldContext = "InWorldContextObject"))
     static FCk_Handle_PendingActorRelay
