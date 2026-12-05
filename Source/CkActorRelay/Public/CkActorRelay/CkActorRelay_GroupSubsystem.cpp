@@ -355,7 +355,7 @@ auto
         while (TriedCount < InPool.Num())
         {
             InOutRoundRobinIndex = UCk_Utils_Arithmetic_UE::Get_Increment_WithWrap(
-                InOutRoundRobinIndex, FCk_IntRange{0, InPool.Num()}, ECk_Inclusiveness::Exclusive);
+                InOutRoundRobinIndex, FCk_IntRange{0, InPool.Num()});
 
             auto Channel = InPool[InOutRoundRobinIndex];
 
@@ -378,7 +378,7 @@ auto
     while (TriedCount < InPool.Num())
     {
         InOutRoundRobinIndex = UCk_Utils_Arithmetic_UE::Get_Increment_WithWrap(
-            InOutRoundRobinIndex, FCk_IntRange{0, InPool.Num()}, ECk_Inclusiveness::Exclusive);
+            InOutRoundRobinIndex, FCk_IntRange{0, InPool.Num()});
 
         if (auto Channel = InPool[InOutRoundRobinIndex];
             ck::IsValid(Channel) && UCk_Utils_EntityBridge_UE::Get_HasEntity(Channel))
