@@ -207,12 +207,15 @@ soak, not just the new rows. A is the fallback if the cascade must not change.
 
 ## Adjacent findings (not part of this change; for Adam)
 
-- `FProcessor_EntityLifetime_DestroyEntity` calls `UCk_Ecs_ReplicatedObject_UE::Destroy`
-  (`RemoveReplicatedSubObject`) and THEN the reliable multicast `Request_TriggerDestroyAssociatedEntity`
-  (`CkEntityLifetime_Processor.cpp:132-139`). Under Iris an RPC called after the removal is routed
-  through the root with a target the client cannot be relied on to resolve
-  (`NetBlob/NetBlobManager.cpp:281-304`), so it is at best unordered and possibly never runs.
-  Inferred from the engine source; not observed. Worth a row before anything depends on that RPC.
+- Resolved 2026-12-09. `FProcessor_EntityLifetime_DestroyEntity` used to call the reliable multicast
+  `Request_TriggerDestroyAssociatedEntity` right after `UCk_Ecs_ReplicatedObject_UE::Destroy`
+  (`RemoveReplicatedSubObject`). Under Iris that RPC was never created: the removed subobject has no
+  net handle, the call falls back to the root actor (`NetBlob/NetBlobManager.cpp:297-304`), the
+  function is not in the actor's protocol, and the engine logs "Unable to create RPC" and sends
+  nothing (`:162-166`). Observed: one warning on the host per destroyed entity that carries a
+  replication driver. The multicast is deleted. A client's replica is destroyed by the subobject's
+  own destruction (`PreDestroyFromReplication`). Row:
+  `Ck.EntityLifetime.Net.OrdinaryTeardown_HostCreatesNoDestroyRpc`.
 - `_PendingChildEntityConstructions` / `_PendingChildAbilityEntityConstructions`: dead queues. Either
   drain them when the owner's entity becomes valid or delete them and keep the warning truthful.
 - `CkEcs/CLAUDE.md` names `ECk_Processor_NetModePolicy`, a type that does not exist.
