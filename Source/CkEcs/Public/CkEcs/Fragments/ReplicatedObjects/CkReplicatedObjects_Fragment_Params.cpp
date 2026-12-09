@@ -121,17 +121,6 @@ auto
     return ck::IsValid(_AssociatedEntity);
 }
 
-auto
-    UCk_Ecs_ReplicatedObject_UE::
-    Request_TriggerDestroyAssociatedEntity_Implementation()
-    -> void
-{
-    if (ck::Is_NOT_Valid(Get_AssociatedEntity()))
-    { return; }
-
-    UCk_Utils_EntityLifetime_UE::Request_DestroyEntity(_AssociatedEntity);
-}
-
 // --------------------------------------------------------------------------------------------------------------------
 
 auto

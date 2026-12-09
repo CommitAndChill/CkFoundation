@@ -1,7 +1,5 @@
 #include "CkEntityLifetime_Processor.h"
 
-#include <CkCore/Actor/CkActor_Utils.h>
-
 #include "CkCore/Algorithms/CkAlgorithms.h"
 
 #include "CkEcs/CkEcsLog.h"
@@ -165,13 +163,6 @@ namespace ck
                     { return; }
 
                     UCk_Ecs_ReplicatedObject_UE::Destroy(EcsRO);
-
-                    // In this case, we are one of the clients, and we do NOT need to go any further
-                    if (const auto OutermostActor = UCk_Utils_Actor_UE::Get_OutermostActor_RemoteAuthority(InRO.Get());
-                        ck::Is_NOT_Valid(OutermostActor, ck::IsValid_Policy_IncludePendingKill{}))
-                    { return; }
-
-                    EcsRO->Request_TriggerDestroyAssociatedEntity();
                 });
         }
 

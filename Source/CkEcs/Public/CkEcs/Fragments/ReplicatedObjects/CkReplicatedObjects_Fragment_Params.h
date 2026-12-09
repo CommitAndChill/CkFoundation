@@ -94,10 +94,6 @@ public:
     auto
     Get_IsLinked() const -> bool;
 
-public:
-    UFUNCTION(NetMulticast, Reliable)
-    void Request_TriggerDestroyAssociatedEntity();
-
 protected:
     UPROPERTY(Transient)
     FCk_Handle _AssociatedEntity;
