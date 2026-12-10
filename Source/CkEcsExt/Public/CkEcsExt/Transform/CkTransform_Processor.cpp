@@ -1029,12 +1029,14 @@ namespace ck
             FFragment_TransformInterpolation_NewGoal_Rotation& InGoal)
             -> void
     {
+        const auto CurrentRot = InTransform.Get_Transform().GetRotation();
+
         if (NOT UCk_Utils_EcsExt_Settings_UE::Get_EnableTransformSmoothing())
         {
             UCk_Utils_Transform_UE::Request_SetRotation
             (
                 InHandle,
-                FCk_Request_Transform_SetRotation{InTransform.Get_Transform().GetRotation().Rotator() + InGoal.Get_InterpolationOffset()},
+                FCk_Request_Transform_SetRotation{(InGoal.Get_InterpolationDelta() * CurrentRot).Rotator()},
                 {}
             );
 
@@ -1056,11 +1058,11 @@ namespace ck
             const auto RemainingFraction = 1.0f - PrevFraction;
             if (RemainingFraction > 0.0f)
             {
-                const auto FinalOffset = InGoal.Get_InterpolationOffset() * RemainingFraction;
+                const auto FinalStep = FQuat::Slerp(FQuat::Identity, InGoal.Get_InterpolationDelta(), RemainingFraction);
                 UCk_Utils_Transform_UE::Request_SetRotation
                 (
                     InHandle,
-                    FCk_Request_Transform_SetRotation{InTransform.Get_Transform().GetRotation().Rotator() + FinalOffset},
+                    FCk_Request_Transform_SetRotation{(FinalStep * CurrentRot).Rotator()},
                     {}
                 );
             }
@@ -1068,13 +1070,15 @@ namespace ck
             return;
         }
 
+        // Slerp from identity corrects alignment, so each step follows the delta's shorter arc
+        // and the steps of one goal compose to exactly the delta.
         const auto Fraction =  FMath::Clamp(InDeltaT / SmoothTime, 0.0f, 1.0f);
-        const auto GoalFraction = InGoal.Get_InterpolationOffset() * Fraction;
+        const auto Step = FQuat::Slerp(FQuat::Identity, InGoal.Get_InterpolationDelta(), Fraction);
 
         UCk_Utils_Transform_UE::Request_SetRotation
         (
             InHandle,
-            FCk_Request_Transform_SetRotation{InTransform.Get_Transform().GetRotation().Rotator() + GoalFraction},
+            FCk_Request_Transform_SetRotation{(Step * CurrentRot).Rotator()},
             {}
         );
     }

@@ -437,9 +437,9 @@ auto
     if (NOT InSnap && UCk_Utils_TransformInterpolation_UE::Has(InHandle))
     {
         auto HandleTransformInterpolation = UCk_Utils_TransformInterpolation_UE::CastChecked(InHandle);
-        const auto CurrentRot = Get_EntityCurrentRotation(InHandle);
-        UCk_Utils_TransformInterpolation_UE::Request_SetInterpolationGoal_RotationOffset(
-            HandleTransformInterpolation, InRotation.Rotator() - CurrentRot);
+        const auto CurrentRot = Get_EntityCurrentTransform(InHandle).GetRotation();
+        UCk_Utils_TransformInterpolation_UE::Request_SetInterpolationGoal_RotationDelta(
+            HandleTransformInterpolation, InRotation * CurrentRot.Inverse());
         return;
     }
 
@@ -993,8 +993,24 @@ auto
         FRotator InOffset)
     -> void
 {
+    auto TransformHandle = UCk_Utils_Transform_UE::Cast(InHandle);
+    CK_ENSURE_IF_NOT(ck::IsValid(TransformHandle), TEXT("Rotation goal on Handle [{}] REFUSED: {}"),
+        InHandle, ck_transform_utils::Get_TransformCastFailureReason(InHandle)) { return; }
+
+    const auto CurrentRot = UCk_Utils_Transform_UE::Get_EntityCurrentTransform(TransformHandle).GetRotation();
+    const auto TargetRot = (CurrentRot.Rotator() + InOffset).Quaternion();
+    Request_SetInterpolationGoal_RotationDelta(InHandle, TargetRot * CurrentRot.Inverse());
+}
+
+auto
+    UCk_Utils_TransformInterpolation_UE::
+    Request_SetInterpolationGoal_RotationDelta(
+        FCk_Handle_TransformInterpolation& InHandle,
+        const FQuat& InDelta)
+    -> void
+{
     auto& NewGoal = InHandle.AddOrGet<ck::FFragment_TransformInterpolation_NewGoal_Rotation>();
-    NewGoal = ck::FFragment_TransformInterpolation_NewGoal_Rotation{InOffset};
+    NewGoal = ck::FFragment_TransformInterpolation_NewGoal_Rotation{InDelta.GetNormalized()};
 }
 
 // --------------------------------------------------------------------------------------------------------------------
