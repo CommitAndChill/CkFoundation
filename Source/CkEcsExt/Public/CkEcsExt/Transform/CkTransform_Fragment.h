@@ -168,15 +168,15 @@ namespace ck
         CK_GENERATED_BODY(FFragment_TransformInterpolation_NewGoal_Rotation);
 
     private:
-        FRotator _InterpolationOffset;
+        FQuat _InterpolationDelta = FQuat::Identity;
         FCk_Time _DeltaT;
 
     public:
-        CK_PROPERTY_GET(_InterpolationOffset);
+        CK_PROPERTY_GET(_InterpolationDelta);
         CK_PROPERTY(_DeltaT);
 
     public:
-        CK_DEFINE_CONSTRUCTORS(FFragment_TransformInterpolation_NewGoal_Rotation, _InterpolationOffset);
+        CK_DEFINE_CONSTRUCTORS(FFragment_TransformInterpolation_NewGoal_Rotation, _InterpolationDelta);
     };
 
     // --------------------------------------------------------------------------------------------------------------------

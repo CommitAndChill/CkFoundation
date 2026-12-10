@@ -550,6 +550,13 @@ public:
     Request_SetInterpolationGoal_RotationOffset(
         UPARAM(ref) FCk_Handle_TransformInterpolation& InHandle,
         FRotator   InOffset);
+
+public:
+    // World-space delta (Target * Current.Inverse()), followed along its shorter arc.
+    static auto
+    Request_SetInterpolationGoal_RotationDelta(
+        FCk_Handle_TransformInterpolation& InHandle,
+        const FQuat& InDelta) -> void;
 };
 
 // --------------------------------------------------------------------------------------------------------------------
