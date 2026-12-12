@@ -38,6 +38,8 @@ Audio/VFX modules acquire a relay channel on the owning actor; the cue system br
 - **`Try_ResolvePending` is the sync-or-null escape hatch.** The Promise/Pending async subscription is
   the wrong fit for consumers that already drive a retry loop (an ECS processor re-evaluating every
   tick); CkStateMachine's owning-client push path uses it. Internal callers use `DoTryResolve` directly.
+- **Two read hooks for groups that pick their own channel.** `Get_PreferredWarmChannelCount()` (virtual, default: the
+  project setting) is clamped to `[1, Get_ChannelCount()]`; `Get_ServerChannels` lists the ECS-ready server channels read-only.
 - **Every channel entity carries a `FFragment_SaveKey` derived from its group tag.** A save's channel row then
   classifies `EngineOwned` (capture rule 2) and rendezvouses onto the fresh world's channel for the same group, so
   the entities the channel lifetime-owns keep a resolvable owner across a load. The key is per GROUP, not per
