@@ -45,6 +45,9 @@ public:
     Get_ChannelCount() const -> int32;
 
     virtual auto
+    Get_PreferredWarmChannelCount() const -> int32;
+
+    virtual auto
     Get_MaxEntitiesPerChannel() const -> int32;
 
     virtual auto
@@ -84,6 +87,9 @@ public:
     // For callers that already drive their own retry loop — see CLAUDE.md "Channel pools".
     auto Try_ResolvePending(FCk_Handle_PendingActorRelay& InPending) -> FCk_ActorRelay_ChannelResult;
 
+    // ECS-ready server channels in pool order; read-only: no round-robin advance, no growth.
+    auto Get_ServerChannels() const -> TArray<FCk_ActorRelay_ChannelResult>;
+
     // --------------------------------------------------------------------------------------------------------------------
 
 private:
@@ -96,7 +102,7 @@ private:
     auto DoSpawnAndRegister_Channel(
         const TFunction<void(ACk_ActorRelay_UE*)>& InPreFinishSpawnFunc = nullptr) -> ACk_ActorRelay_UE*;
 
-    // Per-pool warm (eager) spawn count: the project-wide warm setting clamped to this group's
+    // Per-pool warm (eager) spawn count: Get_PreferredWarmChannelCount() clamped to this group's
     // Get_ChannelCount() cap, floored at 1 (an empty pool can never resolve or grow).
     auto Get_WarmChannelCount() const -> int32;
 

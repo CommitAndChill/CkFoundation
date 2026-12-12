@@ -71,6 +71,15 @@ public:
 
     UFUNCTION(BlueprintCallable,
               Category = "Ck|Utils|ActorRelay",
+              DisplayName = "[Ck][ActorRelay] Get Server Channels",
+              meta = (WorldContext = "InWorldContextObject"))
+    static TArray<FCk_ActorRelay_ChannelResult>
+    Get_ServerChannels(
+        const UObject* InWorldContextObject,
+        UPARAM(meta = (Categories = "ActorRelay")) FGameplayTag InGroupTag);
+
+    UFUNCTION(BlueprintCallable,
+              Category = "Ck|Utils|ActorRelay",
               DisplayName = "[Ck][ActorRelay] Acquire Channel For Player",
               meta = (WorldContext = "InWorldContextObject"))
     static FCk_Handle_PendingActorRelay
