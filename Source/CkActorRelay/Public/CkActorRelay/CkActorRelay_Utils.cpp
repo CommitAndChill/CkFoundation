@@ -212,6 +212,38 @@ auto
 
 auto
     UCk_Utils_ActorRelay_UE::
+    Get_ServerChannels(
+        const UObject* InWorldContextObject,
+        FGameplayTag InGroupTag)
+    -> TArray<FCk_ActorRelay_ChannelResult>
+{
+    CK_ENSURE_IF_NOT(ck::IsValid(InWorldContextObject),
+        TEXT("WorldContextObject is invalid when getting server channels"))
+    { return {}; }
+
+    auto World = InWorldContextObject->GetWorld();
+
+    CK_ENSURE_IF_NOT(ck::IsValid(World),
+        TEXT("World is invalid when getting server channels"))
+    { return {}; }
+
+    auto RelaySubsystem = World->GetSubsystem<UCk_ActorRelay_Subsystem_UE>();
+
+    CK_ENSURE_IF_NOT(ck::IsValid(RelaySubsystem),
+        TEXT("ActorRelay subsystem is invalid when getting server channels"))
+    { return {}; }
+
+    auto GroupSubsystem = RelaySubsystem->Get_GroupSubsystem(InGroupTag);
+
+    CK_ENSURE_IF_NOT(ck::IsValid(GroupSubsystem),
+        TEXT("Cannot get server channels: group subsystem for tag [{}] is invalid"), InGroupTag)
+    { return {}; }
+
+    return GroupSubsystem->Get_ServerChannels();
+}
+
+auto
+    UCk_Utils_ActorRelay_UE::
     Request_AcquireChannel_ForPlayer(
         const UObject* InWorldContextObject,
         FGameplayTag InGroupTag,

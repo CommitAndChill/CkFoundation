@@ -35,6 +35,14 @@ auto
 
 auto
     UCk_ActorRelay_Group_Subsystem_Base_UE::
+    Get_PreferredWarmChannelCount() const
+    -> int32
+{
+    return UCk_Utils_ActorRelay_Settings_UE::Get_WarmChannelCount();
+}
+
+auto
+    UCk_ActorRelay_Group_Subsystem_Base_UE::
     Get_MaxEntitiesPerChannel() const
     -> int32
 {
@@ -304,6 +312,35 @@ auto
     return TotalCount;
 }
 
+auto
+    UCk_ActorRelay_Group_Subsystem_Base_UE::
+    Get_ServerChannels() const
+    -> TArray<FCk_ActorRelay_ChannelResult>
+{
+    CK_ENSURE_IF_NOT(Get_OwnershipPolicy() == ECk_ActorRelay_OwnershipPolicy::ServerOwned,
+        TEXT("Get_ServerChannels() called on a PlayerOwned group [{}]. It has no server channels."),
+        Get_GroupTag())
+    { return {}; }
+
+    auto Channels = TArray<FCk_ActorRelay_ChannelResult>{};
+
+    for (const auto& ChannelPtr : _ServerChannels)
+    {
+        const auto Channel = ChannelPtr.Get();
+
+        if (ck::Is_NOT_Valid(Channel))
+        { continue; }
+
+        if (NOT UCk_Utils_EntityBridge_UE::Get_HasEntity(Channel))
+        { continue; }
+
+        const auto ChannelEntity = UCk_Utils_EntityBridge_UE::TryGet_Entity(Channel);
+        Channels.Add(FCk_ActorRelay_ChannelResult{TWeakObjectPtr<ACk_ActorRelay_UE>(Channel), ChannelEntity});
+    }
+
+    return Channels;
+}
+
 // --------------------------------------------------------------------------------------------------------------------
 
 auto
@@ -534,7 +571,7 @@ auto
     Get_WarmChannelCount() const
     -> int32
 {
-    const auto WarmCount = UCk_Utils_ActorRelay_Settings_UE::Get_WarmChannelCount();
+    const auto WarmCount = Get_PreferredWarmChannelCount();
     return FMath::Clamp(WarmCount, 1, Get_ChannelCount());
 }
 
