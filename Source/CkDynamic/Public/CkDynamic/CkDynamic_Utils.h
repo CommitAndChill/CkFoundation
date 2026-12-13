@@ -7,6 +7,8 @@
 #include "CkEcs/Request/CkRequest_Completion.h"
 #include "CkEcs/Signal/CkSignal_Fragment_Data.h"
 
+#include "Templates/Function.h" // TFunctionRef
+
 #include "CkDynamic_Utils.generated.h"
 
 // --------------------------------------------------------------------------------------------------------------------
@@ -178,6 +180,13 @@ public:
     static TArray<FInstancedStruct>
     Get_AllFragments(
         const FCk_Handle& InHandle);
+
+public:
+    // The filter runs before each copy, so a caller never pays for a fragment it would discard.
+    static auto
+    Get_AllFragments_If(
+        const FCk_Handle& InHandle,
+        const TFunctionRef<bool(const UScriptStruct*)>& InPredicate) -> TArray<FInstancedStruct>;
 
 public:
     static auto

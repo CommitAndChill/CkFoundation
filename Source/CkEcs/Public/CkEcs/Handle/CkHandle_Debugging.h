@@ -135,8 +135,9 @@ auto
         const FCk_Handle& InHandle) const
     -> FName
 {
-    constexpr auto TypeString = ck::TypeToString<T_Fragment>;
-    return FName{TypeString.begin(), TypeString.length()};
+    // One FName construction (a name-table hash + lookup) per fragment type, not per call.
+    static const auto FragmentName = FName{ck::TypeToString<T_Fragment>.begin(), ck::TypeToString<T_Fragment>.length()};
+    return FragmentName;
 }
 
 template <typename T_Fragment>
@@ -167,8 +168,7 @@ auto
     Remove_FragmentInfo() const
     -> void
 {
-    constexpr auto TypeString = ck::TypeToString<T_Fragment>;
-    const auto NameToCompare = FName{TypeString.begin(), TypeString.length()};
+    static const auto NameToCompare = FName{ck::TypeToString<T_Fragment>.begin(), ck::TypeToString<T_Fragment>.length()};
 
     if constexpr (std::is_empty_v<T_Fragment>)
     {

@@ -39,15 +39,16 @@ auto
         TEXT("FCk_Registry::CreateEntity: registry handle is stale or unset"))
     { return EntityType{}; }
 
-    const auto EntityFromEntt = Reg->create();
-    const auto CreatedEntity = EntityType{EntityFromEntt};
+    // Full means every index below the null index is live. EnTT only asserts on that (compiled out here): the first
+    // create past it returns a null index, and the next one swaps a live entity out of its slot.
+    const auto& EntityStorage = Reg->storage<EntityType::IdType>();
+    const auto HasFreeEntityIndex = EntityStorage.free_list() < entt::entt_traits<EntityType::IdType>::entity_mask;
+    CK_ENSURE_IF_NOT(HasFreeEntityIndex,
+        TEXT("We have RUN OUT of Entities: [{}] are alive, which is every index an Entity ID can hold"),
+        static_cast<int64>(EntityStorage.free_list()))
+    { return EntityType{}; }
 
-    CK_ENSURE_IF_NOT(Reg->orphan(CreatedEntity.Get_ID()),
-        TEXT("The Newly Created Entity with ID [{}] still HAS components attached. We have likely RUN OUT of Entities"),
-        static_cast<int32>(CreatedEntity.Get_ID()))
-    { return {}; }
-
-    return CreatedEntity;
+    return EntityType{Reg->create()};
 }
 
 auto
@@ -63,6 +64,14 @@ auto
     auto* Reg = Resolve();
     CK_ENSURE_IF_NOT(Reg != nullptr,
         TEXT("FCk_Registry::CreateEntity(hint): registry handle is stale or unset"))
+    { return EntityType{}; }
+
+    // Same capacity check as CreateEntity(): a hint that is already taken falls back to the next free index.
+    const auto& EntityStorage = Reg->storage<EntityType::IdType>();
+    const auto HasFreeEntityIndex = EntityStorage.free_list() < entt::entt_traits<EntityType::IdType>::entity_mask;
+    CK_ENSURE_IF_NOT(HasFreeEntityIndex,
+        TEXT("We have RUN OUT of Entities: [{}] are alive, which is every index an Entity ID can hold"),
+        static_cast<int64>(EntityStorage.free_list()))
     { return EntityType{}; }
 
     const auto EntityFromEntt = Reg->create(InEntityHint.Get_ID());

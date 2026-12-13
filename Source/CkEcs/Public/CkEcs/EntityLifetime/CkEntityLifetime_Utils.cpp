@@ -413,21 +413,26 @@ auto
     if (InHandle.Has<TWeakObjectPtr<UWorld>>())
     { return InHandle.Get<TWeakObjectPtr<UWorld>>().Get(); }
 
-    CK_ENSURE_IF_NOT(NOT Get_IsTransientEntity(InHandle),
-        TEXT("Failed to find a valid World reference while going up an Entity lifetime ownership chain!\n"
-             "The Transient [{}] is expected to always have a valid reference to the current Game World! "),
-        InHandle)
-    {  return {}; }
-
+    // Covers the whole chain, and is what guarantees that the walk below ends.
     CK_ENSURE_IF_NOT(Get_IsOwnershipChainValid(InHandle, ECk_PendingKill_Policy::IncludePendingKill),
         TEXT("Lifetime ownership would contain an invalid entity or cycle while resolving World for [{}]"), InHandle)
     { return {}; }
 
-    const auto LifeTimeOwner = Get_LifetimeOwner(InHandle, ECk_PendingKill_Policy::IncludePendingKill);
-    if (ck::Is_NOT_Valid(LifeTimeOwner, ck::IsValid_Policy_IncludePendingKill{}))
-    { return {}; }
+    auto Current = InHandle;
+    while (NOT Current.Has<TWeakObjectPtr<UWorld>>())
+    {
+        CK_ENSURE_IF_NOT(NOT Get_IsTransientEntity(Current),
+            TEXT("Failed to find a valid World reference while going up an Entity lifetime ownership chain!\n"
+                 "The Transient [{}] is expected to always have a valid reference to the current Game World! "),
+            Current)
+        { return {}; }
 
-    return Get_WorldForEntity(LifeTimeOwner);
+        Current = Get_LifetimeOwner(Current, ECk_PendingKill_Policy::IncludePendingKill);
+        if (ck::Is_NOT_Valid(Current, ck::IsValid_Policy_IncludePendingKill{}))
+        { return {}; }
+    }
+
+    return Current.Get<TWeakObjectPtr<UWorld>>().Get();
 }
 
 auto
@@ -585,6 +590,9 @@ auto
     { return {}; }
 
     const auto& NewEntity = InRegistry.CreateEntity();
+    if (NewEntity.Get_IsTombstone())
+    { return {}; }
+
     INC_DWORD_STAT(STAT_CkEcs_EntitiesSpawned);
 
     auto NewEntityHandle = HandleType{ NewEntity, InRegistry.Get_RegistryHandle() };
@@ -614,6 +622,9 @@ auto
     { return {}; }
 
     const auto& NewEntity = InRegistry.CreateEntity(InEntityHint.Get_Entity());
+    if (NewEntity.Get_IsTombstone())
+    { return {}; }
+
     INC_DWORD_STAT(STAT_CkEcs_EntitiesSpawned);
 
     auto NewEntityHandle = HandleType{ NewEntity, InRegistry.Get_RegistryHandle() };
