@@ -143,8 +143,12 @@ friend-gated and is never written directly — and every `NotReady` return prece
 `ck::MakeStatId` derives a timer's `TStatId` ("Timer Broadcast Event [\<name\>]") from its GameplayLabel
 on the fly inside the processors, under `#if STATS`, to scope each signal broadcast's CPU cost. It is
 deliberately **not** cached as a fragment: a cached fragment did not survive snapshot restore (restored
-timers came back without it), and per-broadcast derivation has no such gap. The cost is a STATS-only
-string-format plus dynamic-stat lookup per broadcast, never present in Shipping/Test.
+timers came back without it), and per-broadcast derivation has no such gap. The id is instead memoised in
+a `thread_local TMap<FGameplayTag, TStatId>` keyed by the label (the same shape as CkProfile's
+`Get_ScopedStat_StatId`), so a broadcast costs one map lookup; the string format and the stats manager's
+locked registration run once per distinct timer name. The cache holds no entity state, so restore cannot
+leave it stale, and dynamic stat ids are never freed, so a cached id cannot dangle. STATS-only, never
+present in Shipping/Test.
 
 ---
 
