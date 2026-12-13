@@ -131,7 +131,7 @@ namespace ck::snapshot
         // Tagged-property data first (object refs by path), then the handle walker writes each FCk_Handle's raw
         // saved entity id — a handle field is Transient and would otherwise be skipped.
         // RemapHandles writes each handle back — with an identical value on save — so it needs mutable memory
-        // even though the struct's content never changes. Callers that already OWN the struct pass it here.
+        // even though the struct's content never changes: pass an OWNED struct, never live ecs memory.
         auto
             Serialize_OwnedStruct(
                 FInstancedStruct& InOutStruct)
@@ -152,16 +152,6 @@ namespace ck::snapshot
             InOutStruct.Serialize(Proxy);
             ck::snapshot::RemapHandles(InOutStruct.GetScriptStruct(), InOutStruct.GetMutableMemory(), Proxy, Context);
             return Blob;
-        }
-
-        // For callers reading LIVE ecs memory, which must not be written to at all.
-        auto
-            SerializeInstancedStruct(
-                const FInstancedStruct& InStruct)
-            -> TArray<uint8>
-        {
-            auto Copy = FInstancedStruct{InStruct};
-            return Serialize_OwnedStruct(Copy);
         }
 
         auto
@@ -316,16 +306,21 @@ namespace ck::snapshot
             if (InPayloadType == nullptr || InPayloadMemory == nullptr)
             { return; }
 
+            // Only a loss names its target: nearly every reference is healthy, and formatting a handle is not free.
+            const auto Get_TargetIdentity = [](const FCk_Handle& InTarget) -> FString
+            {
+                return UCk_Utils_GameplayLabel_UE::Has(InTarget)
+                    ? UCk_Utils_GameplayLabel_UE::Get_Label(InTarget).ToString()
+                    : ck::Format_UE(TEXT("{}"), InTarget);
+            };
+
             ck::snapshot::ForEachDurableHandle(InPayloadType, InPayloadMemory,
-                [&](FCk_Handle& InTarget, const FString& InFieldPath) -> void
+                [&](FCk_Handle& InTarget, const TFunctionRef<FString()>& InGetFieldPath) -> void
                 {
                     if (ck::Is_NOT_Valid(InTarget))
                     { return; }
 
                     const auto TargetId = static_cast<uint32>(InTarget.Get_Entity().Get_ID());
-                    const auto TargetIdentity = UCk_Utils_GameplayLabel_UE::Has(InTarget)
-                        ? UCk_Utils_GameplayLabel_UE::Get_Label(InTarget).ToString()
-                        : ck::Format_UE(TEXT("{}"), InTarget);
                     if (InPersistedIds.Contains(TargetId))
                     {
                         // The existing target is in the table, but it can still depend on a row the loader skips.
@@ -338,6 +333,8 @@ namespace ck::snapshot
                             UCk_Utils_EntityLifetime_UE::Get_LifetimeOwner(RebuildBlocker);
                         const auto& RebuildBlockerRecipe = RebuildBlocker.Get<ck::FFragment_SpawnRecipe>();
                         const auto RebuildBlockerScriptClass = RebuildBlockerRecipe.Get_ScriptClass();
+                        const auto TargetIdentity = Get_TargetIdentity(InTarget);
+                        const auto FieldPath = InGetFieldPath();
 
                         CK_ENSURE_IF_NOT(false,
                             TEXT("v3 capture: lasting payload [{}] on source entity [{}] holds a handle at [{}] to "
@@ -346,12 +343,12 @@ namespace ck::snapshot
                                  "script [{}] is not marked to return after loading, so the target will not return and "
                                  "this lasting reference will be empty. Mark the named blocked entity "
                                  "snapshot-respawnable, persist its owner, or make this reference session-only."),
-                            InPayloadType, InOwner, InFieldPath, InTarget, RebuildBlocker, RebuildBlockerOwner,
+                            InPayloadType, InOwner, FieldPath, InTarget, RebuildBlocker, RebuildBlockerOwner,
                             RebuildBlockerScriptClass.Get()) {}
 
                         auto Loss = FCk_Snapshot_SaveLossRecord{};
                         Loss.Set_PayloadType(InPayloadType->GetPathName());
-                        Loss.Set_FieldPath(InFieldPath);
+                        Loss.Set_FieldPath(FieldPath);
                         Loss.Set_OwnerSavedId(InOwnerSavedId);
                         Loss.Set_TargetEntityId(TargetId);
                         Loss.Set_TargetIdentity(TargetIdentity);
@@ -361,16 +358,19 @@ namespace ck::snapshot
                         return;
                     }
 
+                    const auto TargetIdentity = Get_TargetIdentity(InTarget);
+                    const auto FieldPath = InGetFieldPath();
+
                     CK_ENSURE_IF_NOT(false,
                         TEXT("v3 capture: durable payload [{}] on entity [{}] holds a handle at [{}] to entity [{}], "
                             "which this save does NOT persist. It will load back as a tombstone — the feature comes "
                             "back structurally complete and functionally dead. Either persist the target, or make "
                             "the field session state the owner's setup re-derives."),
-                        InPayloadType, InOwner, InFieldPath, InTarget) {}
+                        InPayloadType, InOwner, FieldPath, InTarget) {}
 
                     auto Loss = FCk_Snapshot_SaveLossRecord{};
                     Loss.Set_PayloadType(InPayloadType->GetPathName());
-                    Loss.Set_FieldPath(InFieldPath);
+                    Loss.Set_FieldPath(FieldPath);
                     Loss.Set_OwnerSavedId(InOwnerSavedId);
                     Loss.Set_TargetEntityId(TargetId);
                     Loss.Set_TargetIdentity(TargetIdentity);
@@ -406,7 +406,7 @@ namespace ck::snapshot
             { return; }
 
             ck::snapshot::ForEachDurableObjectRef(InPayloadType, InPayloadMemory,
-                [&](const UObject& InObject, const FString& InFieldPath) -> void
+                [&](const UObject& InObject, const TFunctionRef<FString()>& InGetFieldPath) -> void
                 {
                     // An ASSET has a package on disk, so its path resolves in any future session -- that is the
                     // whole of what makes a reference persistable.
@@ -422,7 +422,7 @@ namespace ck::snapshot
 
                     auto Loss = FCk_Snapshot_SaveLossRecord{};
                     Loss.Set_PayloadType(InPayloadType->GetPathName());
-                    Loss.Set_FieldPath(InFieldPath);
+                    Loss.Set_FieldPath(InGetFieldPath());
                     Loss.Set_OwnerSavedId(InOwnerSavedId);
                     Loss.Set_TargetIdentity(InObject.GetPathName());
                     Loss.Set_Reason(TEXT("transient object reference in a durable payload"));
@@ -509,7 +509,17 @@ namespace ck::snapshot
             int32                          _Depth = 0;
         };
 
-        const auto SaveTypes = FCk_PersistenceHandlerRegistry::Get_SaveHandlerTypes();
+        // Resolved once per capture: both loops below run every save type against every entity. Produce is copied, so
+        // nothing here points into the registry's map.
+        auto SaveProducers = TArray<TPair<const UScriptStruct*, FCk_PersistenceHandlerRegistry::FProduceFn>>{};
+        for (const auto* Type : FCk_PersistenceHandlerRegistry::Get_SaveHandlerTypes())
+        {
+            const auto* Handler = FCk_PersistenceHandlerRegistry::Resolve(Type);
+            if (ck::Is_NOT_Valid(Handler, ck::IsValid_Policy_NullptrOnly{}) || NOT Handler->Produce)
+            { continue; }
+
+            SaveProducers.Emplace(Type, Handler->Produce);
+        }
 
         // Answering "did this SKIPPED entity carry a payload" costs a full Produce sweep per entity, so the
         // probe is what CaptureAuditMode gates — not the logging.
@@ -521,12 +531,9 @@ namespace ck::snapshot
             const auto AuditStopwatch = FCk_ScopedStopwatch{Timings.Audit};
             ++Timings.AuditProbeCount;
 
-            for (const auto* Type : SaveTypes)
+            for (const auto& [Type, Produce] : SaveProducers)
             {
-                const auto* Handler = FCk_PersistenceHandlerRegistry::Resolve(Type);
-                if (ck::Is_NOT_Valid(Handler, ck::IsValid_Policy_NullptrOnly{}) || NOT Handler->Produce)
-                { continue; }
-                const auto Payload = Handler->Produce(InEntity);
+                const auto Payload = Produce(InEntity);
                 if (NOT Payload.IsSet())
                 { continue; }
                 if (ck::IsValid(OutPayloadDetail, ck::IsValid_Policy_NullptrOnly{}) && ck::IsValid(Payload->GetScriptStruct()))
@@ -759,6 +766,7 @@ namespace ck::snapshot
             FCk_Handle           _Owner;
         };
         auto PendingPayloads = TArray<FPendingPayload>{};
+        auto EntityPayloads = TArray<FPendingPayload>{}; // reused per entity
 
         auto EngineOwnedCount = 0;
         auto ConstructSpawnedCount = 0;
@@ -813,7 +821,7 @@ namespace ck::snapshot
                     ck_snapshot_capturev3_audit::Audit_DurableObjectRefs(ParamsCopy.GetScriptStruct(),
                         ParamsCopy.GetMutableMemory(), Handle, Item._SavedId, OutReport);
                     // Assigned through the mutable getter: the generated Set_ takes const& and would copy the blob.
-                    Entry.Get_SpawnParamsBytes() = SerializeInstancedStruct(Recipe.Get_SpawnParams());
+                    Entry.Get_SpawnParamsBytes() = Serialize_OwnedStruct(ParamsCopy);
 
                     if (UCk_Utils_ContextOwner_UE::Has(Handle))
                     { Entry.Set_ContextOwnerSavedId(Get_SavedId(UCk_Utils_ContextOwner_UE::Get_ContextOwner(Handle))); }
@@ -892,29 +900,31 @@ namespace ck::snapshot
             }
 
             // ---- Payloads: every Save-flagged handler's Produce for this entity ----
-            for (const auto* Type : SaveTypes)
+            // Timed once per entity, not per Produce: most calls find no feature and return at once.
+            EntityPayloads.Reset();
             {
-                const auto* Handler = FCk_PersistenceHandlerRegistry::Resolve(Type);
-                if (ck::Is_NOT_Valid(Handler, ck::IsValid_Policy_NullptrOnly{}) || NOT Handler->Produce)
-                { continue; }
-
-                auto Produced = TOptional<FInstancedStruct>{};
+                const auto ProduceStopwatch = FCk_ScopedStopwatch{Timings.PayloadsProduce};
+                for (const auto& [Type, Produce] : SaveProducers)
                 {
-                    const auto ProduceStopwatch = FCk_ScopedStopwatch{Timings.PayloadsProduce};
-                    Produced = Handler->Produce(Handle);
-                }
-                if (NOT Produced.IsSet())
-                { continue; }
+                    auto Produced = Produce(Handle);
+                    if (NOT Produced.IsSet())
+                    { continue; }
 
+                    EntityPayloads.Emplace(FPendingPayload{Item._SavedId, Type, MoveTemp(Produced.GetValue()), Handle});
+                }
+            }
+
+            for (auto& Pending : EntityPayloads)
+            {
                 // Audited in place rather than on a copy: Audit_DurableHandles only reads, and this loop runs per
                 // payload per entity — the copy it used to take is exactly the kind this path was cleaned of.
-                ck_snapshot_capturev3_audit::Audit_DurableHandles(Produced.GetValue().GetScriptStruct(),
-                    Produced.GetValue().GetMutableMemory(), Handle, Item._SavedId, PersistedIds, OutReport);
-                ck_snapshot_capturev3_audit::Audit_DurableObjectRefs(Produced.GetValue().GetScriptStruct(),
-                    Produced.GetValue().GetMutableMemory(), Handle, Item._SavedId, OutReport);
+                ck_snapshot_capturev3_audit::Audit_DurableHandles(Pending._Payload.GetScriptStruct(),
+                    Pending._Payload.GetMutableMemory(), Handle, Item._SavedId, PersistedIds, OutReport);
+                ck_snapshot_capturev3_audit::Audit_DurableObjectRefs(Pending._Payload.GetScriptStruct(),
+                    Pending._Payload.GetMutableMemory(), Handle, Item._SavedId, OutReport);
 
-                DistinctTypePaths.Add(Type);
-                PendingPayloads.Emplace(FPendingPayload{Item._SavedId, Type, MoveTemp(Produced.GetValue()), Handle});
+                DistinctTypePaths.Add(Pending._Type);
+                PendingPayloads.Emplace(MoveTemp(Pending));
             }
         }
 
@@ -923,9 +933,14 @@ namespace ck::snapshot
         // taken after a load carry one more payload than the save that built that world". This names the producers.
         // Bounded by the DISTINCT-type count rather than the payload count, so a BB-sized world still logs one line.
         {
-            auto CensusByType = TMap<FString, int32>{};
+            auto CountsByType = TMap<const UScriptStruct*, int32>{};
             for (const auto& Pending : PendingPayloads)
-            { CensusByType.FindOrAdd(GetNameSafe(Pending._Type)) += 1; }
+            { ++CountsByType.FindOrAdd(Pending._Type); }
+
+            // Named once per distinct type; two types sharing a name still merge into one entry.
+            auto CensusByType = TMap<FString, int32>{};
+            for (const auto& [Type, Count] : CountsByType)
+            { CensusByType.FindOrAdd(GetNameSafe(Type)) += Count; }
 
             auto CensusKeys = TArray<FString>{};
             CensusByType.GetKeys(CensusKeys);

@@ -29,40 +29,37 @@ namespace ck::snapshot
         {
             bool RehashAfterKeyVisit = false;
 
-            // Field paths cost a string concatenation per node, so only the audit — which runs once per save and
-            // must NAME what it found — asks for them. The remap walk runs on every payload on save AND load.
-            bool BuildFieldPaths = false;
-
             // Descend into an FInstancedStruct only when its payload is DURABLE. Audit-only, and deliberately NOT
             // how the remap walk behaves: the save's handle-id stream is positional, so the remap must visit every
             // handle regardless of posture or the two sides stop agreeing on slot i.
             bool DurableOnlyInstancedDescent = false;
         };
 
+        // A field path is a getter, not a string: every node would pay for the text, and only an audit that found
+        // something reads it. The getters live on the walk's stack, so a visitor must not keep one.
+        //
         // TOptional fields are deliberately not walked — no fragment/params struct stores optional handles;
         // add FOptionalProperty support here if one ever does.
         auto
             WalkHandles(
                 const UScriptStruct* InStruct,
                 void* InMemory,
-                const TFunctionRef<void(FCk_Handle&, const FString&)>& InVisit,
+                const TFunctionRef<void(FCk_Handle&, const TFunctionRef<FString()>&)>& InVisit,
                 const FWalkOptions& InOptions,
-                const FString& InPath)
+                const TFunctionRef<FString()>& InGetPath)
             -> void
         {
             if (InStruct == nullptr || InMemory == nullptr)
             { return; }
 
-            const auto MakePath = [&](const FString& InLeaf) -> FString
+            const auto MakePath = [&](const FProperty* InProperty) -> FString
             {
-                if (NOT InOptions.BuildFieldPaths)
-                { return {}; }
-
-                return InPath.IsEmpty() ? InLeaf : InPath + TEXT(".") + InLeaf;
+                const auto Path = InGetPath();
+                return Path.IsEmpty() ? InProperty->GetName() : Path + TEXT(".") + InProperty->GetName();
             };
 
             const auto VisitOrRecurse = [&](const FStructProperty* InStructProp, void* InElementMemory,
-                                            const FString& InElementPath) -> void
+                                            const TFunctionRef<FString()>& InGetElementPath) -> void
             {
                 // An FInstancedStruct is opaque to TFieldIterator — its payload's handles live behind
                 // GetScriptStruct()/GetMutableMemory(). This test must stay AHEAD of the handle-struct test
@@ -78,16 +75,15 @@ namespace ck::snapshot
                     { return; }
 
                     WalkHandles(Instanced.GetScriptStruct(), Instanced.GetMutableMemory(), InVisit, InOptions,
-                        InOptions.BuildFieldPaths && Instanced.GetScriptStruct() != nullptr
-                            ? InElementPath + TEXT("<") + Instanced.GetScriptStruct()->GetName() + TEXT(">")
-                            : InElementPath);
+                        [&]() -> FString
+                        { return InGetElementPath() + TEXT("<") + Instanced.GetScriptStruct()->GetName() + TEXT(">"); });
                     return;
                 }
 
                 if (Get_IsHandleStruct(InStructProp->Struct))
-                { InVisit(*static_cast<FCk_Handle*>(InElementMemory), InElementPath); }
+                { InVisit(*static_cast<FCk_Handle*>(InElementMemory), InGetElementPath); }
                 else
-                { WalkHandles(InStructProp->Struct, InElementMemory, InVisit, InOptions, InElementPath); }
+                { WalkHandles(InStructProp->Struct, InElementMemory, InVisit, InOptions, InGetElementPath); }
             };
 
             const auto MayContainHandles = [](const FStructProperty* InStructProp) -> bool
@@ -111,7 +107,7 @@ namespace ck::snapshot
                 if (const auto* StructProp = CastField<FStructProperty>(Property))
                 {
                     VisitOrRecurse(StructProp, StructProp->ContainerPtrToValuePtr<void>(InMemory),
-                        MakePath(StructProp->GetName()));
+                        [&]() -> FString { return MakePath(StructProp); });
                 }
                 else if (const auto* ArrayProp = CastField<FArrayProperty>(Property))
                 {
@@ -121,11 +117,10 @@ namespace ck::snapshot
 
                     auto ArrayHelper = FScriptArrayHelper{ArrayProp, ArrayProp->ContainerPtrToValuePtr<void>(InMemory)};
 
-                    const auto ArrayPath = MakePath(ArrayProp->GetName());
                     for (auto Index = 0; Index < ArrayHelper.Num(); ++Index)
                     {
                         VisitOrRecurse(InnerStruct, ArrayHelper.GetRawPtr(Index),
-                            InOptions.BuildFieldPaths ? FString::Printf(TEXT("%s[%d]"), *ArrayPath, Index) : ArrayPath);
+                            [&]() -> FString { return FString::Printf(TEXT("%s[%d]"), *MakePath(ArrayProp), Index); });
                     }
                 }
                 else if (const auto* SetProp = CastField<FSetProperty>(Property))
@@ -136,9 +131,8 @@ namespace ck::snapshot
 
                     auto SetHelper = FScriptSetHelper{SetProp, SetProp->ContainerPtrToValuePtr<void>(InMemory)};
 
-                    const auto SetPath = MakePath(SetProp->GetName());
                     for (auto It = SetHelper.CreateIterator(); It; ++It)
-                    { VisitOrRecurse(ElemStruct, SetHelper.GetElementPtr(It), SetPath); }
+                    { VisitOrRecurse(ElemStruct, SetHelper.GetElementPtr(It), [&]() -> FString { return MakePath(SetProp); }); }
 
                     // A visited element id mutated in place invalidates the hash buckets built during the data pass.
                     if (InOptions.RehashAfterKeyVisit)
@@ -153,13 +147,18 @@ namespace ck::snapshot
 
                     auto MapHelper = FScriptMapHelper{MapProp, MapProp->ContainerPtrToValuePtr<void>(InMemory)};
 
-                    const auto MapPath = MakePath(MapProp->GetName());
                     for (auto It = MapHelper.CreateIterator(); It; ++It)
                     {
                         if (MayContainHandles(KeyStruct))
-                        { VisitOrRecurse(KeyStruct, MapHelper.GetKeyPtr(It), MapPath + TEXT("<key>")); }
+                        {
+                            VisitOrRecurse(KeyStruct, MapHelper.GetKeyPtr(It),
+                                [&]() -> FString { return MakePath(MapProp) + TEXT("<key>"); });
+                        }
                         if (MayContainHandles(ValueStruct))
-                        { VisitOrRecurse(ValueStruct, MapHelper.GetValuePtr(It), MapPath + TEXT("<value>")); }
+                        {
+                            VisitOrRecurse(ValueStruct, MapHelper.GetValuePtr(It),
+                                [&]() -> FString { return MakePath(MapProp) + TEXT("<value>"); });
+                        }
                     }
 
                     if (InOptions.RehashAfterKeyVisit && MayContainHandles(KeyStruct))
@@ -181,11 +180,11 @@ namespace ck::snapshot
     {
         const auto Options = ck_snapshot_handlewalk::FWalkOptions{.RehashAfterKeyVisit = InAr.IsLoading()};
         ck_snapshot_handlewalk::WalkHandles(InStruct, InMemory,
-            [&](FCk_Handle& InOutHandle, const FString& /*InFieldPath*/) -> void
+            [&](FCk_Handle& InOutHandle, const TFunctionRef<FString()>& /*InGetFieldPath*/) -> void
             {
                 InCtx.Snapshot_Handle(InAr, InOutHandle);
             },
-            Options, FString{});
+            Options, []() -> FString { return {}; });
     }
 
     // ----------------------------------------------------------------------------------------------------------------
@@ -199,11 +198,11 @@ namespace ck::snapshot
     {
         // read-only visit, no in-place mutation
         ck_snapshot_handlewalk::WalkHandles(InStruct, InMemory,
-            [&](FCk_Handle& InOutHandle, const FString& /*InFieldPath*/) -> void
+            [&](FCk_Handle& InOutHandle, const TFunctionRef<FString()>& /*InGetFieldPath*/) -> void
             {
                 InVisitor(InOutHandle);
             },
-            ck_snapshot_handlewalk::FWalkOptions{}, FString{});
+            ck_snapshot_handlewalk::FWalkOptions{}, []() -> FString { return {}; });
     }
 
     // ----------------------------------------------------------------------------------------------------------------
@@ -217,30 +216,39 @@ namespace ck::snapshot
             WalkObjectRefs(
                 const UScriptStruct* InStruct,
                 void* InMemory,
-                const TFunctionRef<void(const UObject&, const FString&)>& InVisit,
-                const FString& InPath)
+                const TFunctionRef<void(const UObject&, const TFunctionRef<FString()>&)>& InVisit,
+                const TFunctionRef<FString()>& InGetPath)
             -> void
         {
             if (InStruct == nullptr || InMemory == nullptr)
             { return; }
 
-            const auto MakePath = [&](const FString& InLeaf) -> FString
+            const auto MakePath = [&](const FProperty* InProperty) -> FString
             {
-                return InPath.IsEmpty() ? InLeaf : InPath + TEXT(".") + InLeaf;
+                const auto Path = InGetPath();
+                return Path.IsEmpty() ? InProperty->GetName() : Path + TEXT(".") + InProperty->GetName();
+            };
+
+            // The property types VisitLeaf acts on. A container of anything else (a byte blob) has nothing to visit.
+            const auto MayHoldObject = [](const FProperty* InProperty) -> bool
+            {
+                return CastField<FSoftObjectProperty>(InProperty) != nullptr ||
+                       CastField<FObjectProperty>(InProperty) != nullptr ||
+                       CastField<FStructProperty>(InProperty) != nullptr;
             };
 
             // Resolves without loading. A soft ref to an asset that is merely not in memory yields null and is
             // skipped -- that path is valid and resolves after a load, so reporting it would be a false positive.
-            const auto VisitObject = [&](const UObject* InObject, const FString& InFieldPath) -> void
+            const auto VisitObject = [&](const UObject* InObject, const TFunctionRef<FString()>& InGetFieldPath) -> void
             {
                 if (InObject == nullptr)
                 { return; }
 
-                InVisit(*InObject, InFieldPath);
+                InVisit(*InObject, InGetFieldPath);
             };
 
             const auto VisitLeaf = [&](const FProperty* InProperty, void* InValueMemory,
-                                       const FString& InLeafPath) -> void
+                                       const TFunctionRef<FString()>& InGetLeafPath) -> void
             {
                 if (const auto* SoftProp = CastField<FSoftObjectProperty>(InProperty))
                 {
@@ -248,10 +256,10 @@ namespace ck::snapshot
                     if (Soft.IsNull())
                     { return; }
 
-                    VisitObject(Soft.Get(), InLeafPath);
+                    VisitObject(Soft.Get(), InGetLeafPath);
                 }
                 else if (const auto* ObjectProp = CastField<FObjectProperty>(InProperty))
-                { VisitObject(ObjectProp->GetObjectPropertyValue(InValueMemory), InLeafPath); }
+                { VisitObject(ObjectProp->GetObjectPropertyValue(InValueMemory), InGetLeafPath); }
                 else if (const auto* StructProp = CastField<FStructProperty>(InProperty))
                 {
                     if (StructProp->Struct == FInstancedStruct::StaticStruct())
@@ -266,13 +274,12 @@ namespace ck::snapshot
                         { return; }
 
                         WalkObjectRefs(Instanced.GetScriptStruct(), Instanced.GetMutableMemory(), InVisit,
-                            Instanced.GetScriptStruct() != nullptr
-                                ? InLeafPath + TEXT("<") + Instanced.GetScriptStruct()->GetName() + TEXT(">")
-                                : InLeafPath);
+                            [&]() -> FString
+                            { return InGetLeafPath() + TEXT("<") + Instanced.GetScriptStruct()->GetName() + TEXT(">"); });
                         return;
                     }
 
-                    WalkObjectRefs(StructProp->Struct, InValueMemory, InVisit, InLeafPath);
+                    WalkObjectRefs(StructProp->Struct, InValueMemory, InVisit, InGetLeafPath);
                 }
             };
 
@@ -287,36 +294,50 @@ namespace ck::snapshot
 
                 if (const auto* ArrayProp = CastField<FArrayProperty>(Property))
                 {
+                    if (NOT MayHoldObject(ArrayProp->Inner))
+                    { continue; }
+
                     auto ArrayHelper = FScriptArrayHelper{ArrayProp, ArrayProp->ContainerPtrToValuePtr<void>(InMemory)};
 
-                    const auto ArrayPath = MakePath(ArrayProp->GetName());
                     for (auto Index = 0; Index < ArrayHelper.Num(); ++Index)
                     {
                         VisitLeaf(ArrayProp->Inner, ArrayHelper.GetRawPtr(Index),
-                            FString::Printf(TEXT("%s[%d]"), *ArrayPath, Index));
+                            [&]() -> FString { return FString::Printf(TEXT("%s[%d]"), *MakePath(ArrayProp), Index); });
                     }
                 }
                 else if (const auto* SetProp = CastField<FSetProperty>(Property))
                 {
+                    if (NOT MayHoldObject(SetProp->ElementProp))
+                    { continue; }
+
                     auto SetHelper = FScriptSetHelper{SetProp, SetProp->ContainerPtrToValuePtr<void>(InMemory)};
 
-                    const auto SetPath = MakePath(SetProp->GetName());
                     for (auto It = SetHelper.CreateIterator(); It; ++It)
-                    { VisitLeaf(SetProp->ElementProp, SetHelper.GetElementPtr(It), SetPath); }
+                    {
+                        VisitLeaf(SetProp->ElementProp, SetHelper.GetElementPtr(It),
+                            [&]() -> FString { return MakePath(SetProp); });
+                    }
                 }
                 else if (const auto* MapProp = CastField<FMapProperty>(Property))
                 {
+                    if (NOT MayHoldObject(MapProp->KeyProp) && NOT MayHoldObject(MapProp->ValueProp))
+                    { continue; }
+
                     auto MapHelper = FScriptMapHelper{MapProp, MapProp->ContainerPtrToValuePtr<void>(InMemory)};
 
-                    const auto MapPath = MakePath(MapProp->GetName());
                     for (auto It = MapHelper.CreateIterator(); It; ++It)
                     {
-                        VisitLeaf(MapProp->KeyProp,   MapHelper.GetKeyPtr(It),   MapPath + TEXT("<key>"));
-                        VisitLeaf(MapProp->ValueProp, MapHelper.GetValuePtr(It), MapPath + TEXT("<value>"));
+                        VisitLeaf(MapProp->KeyProp, MapHelper.GetKeyPtr(It),
+                            [&]() -> FString { return MakePath(MapProp) + TEXT("<key>"); });
+                        VisitLeaf(MapProp->ValueProp, MapHelper.GetValuePtr(It),
+                            [&]() -> FString { return MakePath(MapProp) + TEXT("<value>"); });
                     }
                 }
                 else
-                { VisitLeaf(Property, Property->ContainerPtrToValuePtr<void>(InMemory), MakePath(Property->GetName())); }
+                {
+                    VisitLeaf(Property, Property->ContainerPtrToValuePtr<void>(InMemory),
+                        [&]() -> FString { return MakePath(Property); });
+                }
             }
         }
     }
@@ -327,10 +348,10 @@ namespace ck::snapshot
         ForEachDurableObjectRef(
             const UScriptStruct* InStruct,
             void* InMemory,
-            const TFunctionRef<void(const UObject&, const FString&)>& InVisitor)
+            const TFunctionRef<void(const UObject&, const TFunctionRef<FString()>&)>& InVisitor)
         -> void
     {
-        ck_snapshot_objectrefwalk::WalkObjectRefs(InStruct, InMemory, InVisitor, FString{});
+        ck_snapshot_objectrefwalk::WalkObjectRefs(InStruct, InMemory, InVisitor, []() -> FString { return {}; });
     }
 
     // ----------------------------------------------------------------------------------------------------------------
@@ -339,15 +360,14 @@ namespace ck::snapshot
         ForEachDurableHandle(
             const UScriptStruct* InStruct,
             void* InMemory,
-            const TFunctionRef<void(FCk_Handle&, const FString&)>& InVisitor)
+            const TFunctionRef<void(FCk_Handle&, const TFunctionRef<FString()>&)>& InVisitor)
         -> void
     {
         const auto Options = ck_snapshot_handlewalk::FWalkOptions{
             .RehashAfterKeyVisit = false,
-            .BuildFieldPaths = true,
             .DurableOnlyInstancedDescent = true};
 
-        ck_snapshot_handlewalk::WalkHandles(InStruct, InMemory, InVisitor, Options, FString{});
+        ck_snapshot_handlewalk::WalkHandles(InStruct, InMemory, InVisitor, Options, []() -> FString { return {}; });
     }
 }
 

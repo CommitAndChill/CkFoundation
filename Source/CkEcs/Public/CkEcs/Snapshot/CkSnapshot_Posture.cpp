@@ -307,6 +307,47 @@ namespace ck_snapshot_posture
             .Reason  = FString::Printf(TEXT("no posture declared and no derivation applies ([%d] value field(s))"),
                           Content.ValueFieldCount)};
     }
+
+    // Keyed by weak pointer so an AngelScript live-reload — which replaces UScriptStruct objects, potentially at a
+    // recycled address — re-computes instead of serving a stale posture. Game-thread-only, matching every caller
+    // (same rationale as UCk_Utils_DynamicFragment_UE::Get_StorageId's cache).
+    auto Get_Cache() -> TMap<TWeakObjectPtr<const UScriptStruct>, ck::FCk_Snapshot_PostureResolution>&
+    {
+        static TMap<TWeakObjectPtr<const UScriptStruct>, ck::FCk_Snapshot_PostureResolution> Cache;
+        return Cache;
+    }
+
+    // The projection picks what is copied out of the cache, so a posture-only query never copies the Reason string.
+    template <typename T_Result>
+    auto Resolve_Cached(
+        const UScriptStruct* InStructType,
+        const TFunctionRef<T_Result(const ck::FCk_Snapshot_PostureResolution&)>& InProject) -> T_Result
+    {
+        if (ck::Is_NOT_Valid(InStructType))
+        {
+            return InProject(ck::FCk_Snapshot_PostureResolution{
+                .Posture = ECk_Snapshot_Posture::Undeclared, .Reason = TEXT("struct type is invalid")});
+        }
+
+        auto DidEnsure = false;
+
+        const auto IsGameThreadLookup = IsInGameThread();
+        CK_ENSURE_IF_NOT(IsGameThreadLookup, TEXT("Snapshot postures must be resolved on the game thread"))
+        { return InProject(Resolve(InStructType, DidEnsure)); }
+
+        if (const auto* Found = Get_Cache().Find(InStructType))
+        { return InProject(*Found); }
+
+        const auto Resolution = Resolve(InStructType, DidEnsure);
+
+        // A resolution that ENSURED is deliberately NOT cached: it is an author error, and it must stay loud on every
+        // later resolution rather than going quiet after the first one. Derived "split me" reds do not ensure, so a
+        // project's whole outstanding split list is cached and costs nothing per capture.
+        if (NOT DidEnsure)
+        { Get_Cache().Add(InStructType, Resolution); }
+
+        return InProject(Resolution);
+    }
 }
 
 // --------------------------------------------------------------------------------------------------------------------
@@ -317,32 +358,8 @@ auto
         const UScriptStruct* InStructType)
     -> ck::FCk_Snapshot_PostureResolution
 {
-    if (ck::Is_NOT_Valid(InStructType))
-    { return {.Posture = ECk_Snapshot_Posture::Undeclared, .Reason = TEXT("struct type is invalid")}; }
-
-    // Keyed by weak pointer so an AngelScript live-reload — which replaces UScriptStruct objects, potentially at a
-    // recycled address — re-computes instead of serving a stale posture. Game-thread-only, matching every caller
-    // (same rationale as UCk_Utils_DynamicFragment_UE::Get_StorageId's cache).
-    auto DidEnsure = false;
-
-    const auto IsGameThreadLookup = IsInGameThread();
-    CK_ENSURE_IF_NOT(IsGameThreadLookup, TEXT("Snapshot postures must be resolved on the game thread"))
-    { return ck_snapshot_posture::Resolve(InStructType, DidEnsure); }
-
-    static TMap<TWeakObjectPtr<const UScriptStruct>, FCk_Snapshot_PostureResolution> Cache;
-
-    if (const auto* Found = Cache.Find(InStructType))
-    { return *Found; }
-
-    auto Resolution = ck_snapshot_posture::Resolve(InStructType, DidEnsure);
-
-    // A resolution that ENSURED is deliberately NOT cached: it is an author error, and it must stay loud on every
-    // later resolution rather than going quiet after the first one. Derived "split me" reds do not ensure, so a
-    // project's whole outstanding split list is cached and costs nothing per capture.
-    if (NOT DidEnsure)
-    { Cache.Add(InStructType, Resolution); }
-
-    return Resolution;
+    return ck_snapshot_posture::Resolve_Cached<FCk_Snapshot_PostureResolution>(InStructType,
+        [](const FCk_Snapshot_PostureResolution& InResolution) { return InResolution; });
 }
 
 // --------------------------------------------------------------------------------------------------------------------
@@ -353,7 +370,8 @@ auto
         const UScriptStruct* InStructType)
     -> ECk_Snapshot_Posture
 {
-    return Resolve_FragmentPosture(InStructType).Posture;
+    return ck_snapshot_posture::Resolve_Cached<ECk_Snapshot_Posture>(InStructType,
+        [](const FCk_Snapshot_PostureResolution& InResolution) { return InResolution.Posture; });
 }
 
 // --------------------------------------------------------------------------------------------------------------------

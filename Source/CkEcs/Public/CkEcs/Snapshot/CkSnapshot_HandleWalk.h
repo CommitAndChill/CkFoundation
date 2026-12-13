@@ -33,15 +33,15 @@ namespace ck::snapshot
         void* InMemory,
         const TFunctionRef<void(FCk_Handle&)>& InVisitor) -> void;
 
-    // The AUDIT counterpart: same traversal, but it hands the visitor a dotted field path, and at an
-    // FInstancedStruct boundary it descends only into a DURABLE payload. Both differences are why it is a separate
-    // entry point rather than a flag on the two above — the remap walk must stay posture-blind (its handle-id
-    // stream is positional, so save and load have to visit the same slots), and it must not pay for paths.
+    // The AUDIT counterpart: same traversal, but it hands the visitor a getter that renders a dotted field path on
+    // demand (valid only during the call), and at an FInstancedStruct boundary it descends only into a DURABLE
+    // payload. That descent is why it is a separate entry point rather than a flag on the two above — the remap walk
+    // must stay posture-blind (its handle-id stream is positional, so save and load have to visit the same slots).
     CKECS_API auto
     ForEachDurableHandle(
         const UScriptStruct* InStruct,
         void* InMemory,
-        const TFunctionRef<void(FCk_Handle&, const FString&)>& InVisitor) -> void;
+        const TFunctionRef<void(FCk_Handle&, const TFunctionRef<FString()>&)>& InVisitor) -> void;
 
     // The OBJECT-reference half of the same audit, and a SEPARATE walk on purpose. The three entry points above
     // share one traversal because they share one contract: the save's handle-id stream is positional, so what
@@ -61,7 +61,7 @@ namespace ck::snapshot
     ForEachDurableObjectRef(
         const UScriptStruct* InStruct,
         void* InMemory,
-        const TFunctionRef<void(const UObject&, const FString&)>& InVisitor) -> void;
+        const TFunctionRef<void(const UObject&, const TFunctionRef<FString()>&)>& InVisitor) -> void;
 }
 
 // --------------------------------------------------------------------------------------------------------------------
