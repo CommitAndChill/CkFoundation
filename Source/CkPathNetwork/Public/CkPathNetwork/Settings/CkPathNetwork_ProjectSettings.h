@@ -24,6 +24,16 @@ private:
         meta = (AllowPrivateAccess = true, ClampMin = 0, UIMin = 0, ClampMax = 64, UIMax = 64))
     int32 _MaxRouteQueriesPerFrame = 4;
 
+    // Cap, in milliseconds, on the time spent planning routes in one frame, on top of the count above. One plan
+    // costs anything from a fraction of a millisecond to several, so the count alone does not bound a frame. 0
+    // turns it off. A plan is never interrupted, so a frame overshoots by at most one plan and always serves at
+    // least one. The cap grows to a tenth of a long frame, and is ignored while the queue is many frames deep, so
+    // a backlog still drains at load.
+    UPROPERTY(Config, EditDefaultsOnly, Category = "Routing",
+        meta = (AllowPrivateAccess = true, ClampMin = 0.0, UIMin = 0.0, ClampMax = 100.0, UIMax = 100.0,
+                ForceUnits = ms))
+    float _MaxRouteQueryMillisecondsPerFrame = 0.0f;
+
     // How many entry/exit candidates (edge projections) to generate around the start AND around
     // the goal. Higher = better exit selection, larger search.
     UPROPERTY(Config, EditDefaultsOnly, Category = "Routing",
@@ -52,6 +62,7 @@ private:
 
 public:
     CK_PROPERTY_GET(_MaxRouteQueriesPerFrame);
+    CK_PROPERTY_GET(_MaxRouteQueryMillisecondsPerFrame);
     CK_PROPERTY_GET(_GoalCandidateCount);
     CK_PROPERTY_GET(_CandidateSearchRadius);
     CK_PROPERTY_GET(_CandidateSearchMaxDoublings);
@@ -72,6 +83,8 @@ public:
 public:
     UFUNCTION(BlueprintPure, Category = "Ck|Utils|PathNetwork|Settings")
     static int32 Get_MaxRouteQueriesPerFrame();
+
+    static float Get_MaxRouteQueryMillisecondsPerFrame();
 
     UFUNCTION(BlueprintPure, Category = "Ck|Utils|PathNetwork|Settings")
     static int32 Get_GoalCandidateCount();

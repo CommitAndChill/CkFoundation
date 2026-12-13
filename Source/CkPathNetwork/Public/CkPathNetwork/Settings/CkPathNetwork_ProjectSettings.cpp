@@ -20,6 +20,19 @@ auto
 
 auto
     UCk_Utils_PathNetwork_Settings_UE::
+    Get_MaxRouteQueryMillisecondsPerFrame()
+    -> float
+{
+    const auto& Settings = UCk_Utils_Object_UE::Get_ClassDefaultObject<UCk_PathNetwork_ProjectSettings_UE>();
+    if (ck::Is_NOT_Valid(Settings))
+    { return 0.0f; }
+    return Settings->Get_MaxRouteQueryMillisecondsPerFrame();
+}
+
+// --------------------------------------------------------------------------------------------------------------------
+
+auto
+    UCk_Utils_PathNetwork_Settings_UE::
     Get_GoalCandidateCount()
     -> int32
 {
