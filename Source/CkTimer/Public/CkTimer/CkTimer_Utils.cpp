@@ -33,8 +33,23 @@ auto
         const FCk_Handle_Timer& InTimer)
     -> TStatId
 {
-    const auto& StatString = ck::Format_UE(TEXT("Timer Broadcast Event [{}]"), UCk_Utils_Timer_UE::Get_Name(InTimer));
-    return CK_CREATE_DYNAMIC_STAT_ID(STATGROUP_CkTimer_Details, StatString);
+#if STATS
+    // Keyed by the label, not stored on the entity, so a restored timer resolves the same id (Claude.md section
+    // Profiling stat-id). Without the cache every broadcast paid a string format, two FName lookups and the
+    // stats manager's lock. thread_local mirrors Get_ScopedStat_StatId.
+    static thread_local TMap<FGameplayTag, TStatId> StatIdCache;
+
+    const auto TimerName = UCk_Utils_Timer_UE::Get_Name(InTimer);
+    if (const auto* const Found = StatIdCache.Find(TimerName))
+    { return *Found; }
+
+    const auto& StatString = ck::Format_UE(TEXT("Timer Broadcast Event [{}]"), TimerName);
+    const auto StatId = CK_CREATE_DYNAMIC_STAT_ID(STATGROUP_CkTimer_Details, StatString);
+    StatIdCache.Add(TimerName, StatId);
+    return StatId;
+#else
+    return TStatId{};
+#endif
 }
 
 auto

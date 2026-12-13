@@ -439,7 +439,9 @@ namespace ck
             // Diagnostics can compile out, but the rejection cannot. Drain every mutation request
             // atomically without touching InComp, so a mixed batch never leaves a partial world pose.
             // ForceRefresh is observation-only and remains supported below.
-            InHandle.CopyAndRemove(InRequestsComp,
+            // The queue is moved out, not copied: the fragment is removed right after, so a copy would only
+            // reallocate and copy every request array to free the originals a moment later.
+            InHandle.CopyAndRemove(MoveTemp(InHandle.Get<FFragment_Transform_Requests>()),
             [&](FFragment_Transform_Requests& InRequests)
             {
                 const auto Reject = [&](const auto& InRequest) -> void
@@ -520,7 +522,8 @@ namespace ck
             }
         }
 
-        InHandle.CopyAndRemove(InRequestsComp,
+        // Moved out, not copied (see the parent-driven branch above).
+        InHandle.CopyAndRemove(MoveTemp(InHandle.Get<FFragment_Transform_Requests>()),
         [&](FFragment_Transform_Requests& InRequests)
         {
             // Every DoHandleRequest overload below is void and has no rejection path, so reaching the

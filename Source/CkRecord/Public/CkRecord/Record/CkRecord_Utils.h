@@ -30,6 +30,7 @@ DECLARE_CYCLE_STAT(TEXT("Record::Get_ValidEntry_ByTag"),STAT_CkRecord_Get_ValidE
 DECLARE_CYCLE_STAT(TEXT("Record::ForEach_Entry"),       STAT_CkRecord_ForEach_Entry,       STATGROUP_CkRecord);
 
 DECLARE_DWORD_COUNTER_STAT(TEXT("Record Entries Visited"), STAT_CkRecord_EntriesVisited, STATGROUP_CkRecord);
+DECLARE_DWORD_COUNTER_STAT(TEXT("Record Walks"),           STAT_CkRecord_Walks,           STATGROUP_CkRecord);
 
 // --------------------------------------------------------------------------------------------------------------------
 
@@ -829,9 +830,15 @@ namespace ck
             T_Func InFunc)
         -> void
     {
-        SCOPE_CYCLE_COUNTER(STAT_CkRecord_ForEach_Entry);
         if (NOT InHandle.Has<RecordType>())
         { return; }
+
+        // Opened after the early-out: every record query also probes RecordOfEntityExtensions, which almost no entity
+        // has, and under stat capture a scope per empty probe cost more than the probe itself.
+        SCOPE_CYCLE_COUNTER(STAT_CkRecord_ForEach_Entry);
+        INC_DWORD_STAT(STAT_CkRecord_Walks);
+
+        [[maybe_unused]] auto EntriesVisited = int32{0};
 
         auto& Fragment      = InHandle.Get<RecordType, T_ValidationPolicy>();
         auto& RecordEntries = Fragment._RecordEntries;
@@ -850,7 +857,7 @@ namespace ck
                 continue;
             }
 
-            INC_DWORD_STAT(STAT_CkRecord_EntriesVisited);
+            ++EntriesVisited;
 
             if constexpr (std::is_void_v<decltype(InFunc(RecordEntryHandle))>)
             {
@@ -862,6 +869,8 @@ namespace ck
                 { break; }
             }
         }
+
+        INC_DWORD_STAT_BY(STAT_CkRecord_EntriesVisited, EntriesVisited);
     }
 
     template <typename T_DerivedRecord>
@@ -873,9 +882,15 @@ namespace ck
             T_Func InFunc)
         -> void
     {
-        SCOPE_CYCLE_COUNTER(STAT_CkRecord_ForEach_Entry);
         if (NOT InHandle.Has<RecordType>())
         { return; }
+
+        // Opened after the early-out: every record query also probes RecordOfEntityExtensions, which almost no entity
+        // has, and under stat capture a scope per empty probe cost more than the probe itself.
+        SCOPE_CYCLE_COUNTER(STAT_CkRecord_ForEach_Entry);
+        INC_DWORD_STAT(STAT_CkRecord_Walks);
+
+        [[maybe_unused]] auto EntriesVisited = int32{0};
 
         const auto& Fragment      = InHandle.Get<RecordType, T_ValidationPolicy>();
         const auto& RecordEntries = Fragment._RecordEntries;
@@ -895,7 +910,7 @@ namespace ck
                 continue;
             }
 
-            INC_DWORD_STAT(STAT_CkRecord_EntriesVisited);
+            ++EntriesVisited;
 
             if constexpr (std::is_void_v<decltype(InFunc(RecordEntryHandle))>)
             {
@@ -907,6 +922,8 @@ namespace ck
                 { break; }
             }
         }
+
+        INC_DWORD_STAT_BY(STAT_CkRecord_EntriesVisited, EntriesVisited);
     }
 
     template <typename T_DerivedRecord>
