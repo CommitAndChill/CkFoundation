@@ -19,7 +19,10 @@
 #include "CkEcs/Subsystem/CkEcsWorld_Subsystem.h"        // Get_TransientEntity
 #include "CkEcs/EntityLifetime/CkEntityLifetime_Utils.h" // Request_CreateEntity
 
-#include "CkEcsExt/Transform/CkTransform_Utils.h"         // Request_SetTransform (far cosmetic placement)
+#include "CkEcsExt/SceneNode/CkSceneNode_Fragment.h"
+#include "CkEcsExt/Transform/CkTransform_Fragment.h"
+#include "CkEcsExt/Transform/CkTransform_RestoreRebase.h"
+#include "CkEcsExt/Transform/CkTransform_Utils.h"         // far cosmetic placement
 
 #include "Components/SceneComponent.h"
 #include "Engine/SkeletalMesh.h"
@@ -39,6 +42,69 @@ namespace ck_iskm_batched_crowd
     }
 }
 #endif
+
+namespace ck_iskm_batched_crowd
+{
+    // True when something besides the crowd writes, anchors or constrains this transform this frame. Only the
+    // request drain resolves those cases: queued writes in order (the crowd last), root components, parent-driven
+    // nodes, and the save-restore rebase.
+    static auto
+        Get_RequiresTransformRequest(
+            const FCk_Handle_Transform& InCosmetic)
+        -> bool
+    {
+        return InCosmetic.Has_Any<
+            ck::FFragment_Transform_Requests,
+            ck::FFragment_Transform_RootComponent,
+            ck::FFragment_Transform_MeshSocket,
+            ck::FFragment_Transform_PendingRestoreRebase,
+            ck::FFragment_TransformInterpolation_NewGoal_Location,
+            ck::FFragment_TransformInterpolation_NewGoal_Rotation,
+            ck::FFragment_SceneNode>();
+    }
+
+    // Returns true when the cosmetic already sat at the target (nothing moved).
+    static auto
+        DoWrite_CosmeticTransform(
+            FCk_Handle_Transform& InCosmetic,
+            const FTransform& InTargetTransform)
+        -> bool
+    {
+        auto& PreviousTransform = InCosmetic.AddOrGet<ck::FFragment_Transform_Previous>();
+        auto& Transform = InCosmetic.Get<ck::FFragment_Transform>();
+
+        if (Transform.Get_Transform().Equals(InTargetTransform))
+        {
+            // A cosmetic that stopped must not keep reporting its last move as velocity.
+            PreviousTransform = ck::FFragment_Transform_Previous{Transform.Get_Transform()};
+            return true;
+        }
+
+        const auto ComponentsModified = UCk_Utils_Transform_UE::Apply_SetTransform_DirectWrite(
+            Transform, PreviousTransform, InTargetTransform);
+
+        if (EnumHasAnyFlags(ComponentsModified,
+            ECk_TransformComponents::Location |
+            ECk_TransformComponents::Rotation |
+            ECk_TransformComponents::Scale))
+        { InCosmetic.AddOrGet<ck::FTag_Transform_Updated>(); }
+
+        return false;
+    }
+
+    // The one socket composition, shared by TryGet_MemberSocketTransform and DriveCosmetics. InSocket must carry
+    // at least one frame.
+    static auto
+        Get_BakedSocketWorldTransform(
+            const FCk_Iskm_BakedSocket& InSocket,
+            int32 InCurFrame,
+            const FTransform& InMemberWorld)
+        -> FTransform
+    {
+        const int32 Frame = FMath::Clamp(InCurFrame, 0, InSocket.FrameTransforms.Num() - 1);
+        return static_cast<FTransform>(InSocket.FrameTransforms[Frame]) * InMemberWorld;
+    }
+}
 
 ACk_Iskm_BatchedCrowd_Actor::ACk_Iskm_BatchedCrowd_Actor()
 {
@@ -787,13 +853,27 @@ auto
     int64 CosmeticTransformTargetUnchanged = 0;
     int64 CosmeticTransformTargetChanged = 0;
 
+    // FTag_Transform_Updated only survives to its consumers when it is added inside the ECS tick, after the transform
+    // cleanup. Editor previews drive this from a tickable subsystem, outside that tick, so they always request.
+    const auto* World = GetWorld();
+    const auto RunsInsideEcsTick = ck::IsValid(World) && World->IsGameWorld();
+
+    // The same inputs TryGet_MemberSocketTransform resolves, resolved once per pass instead of once per cosmetic.
+    // Nothing in this loop can swap the collection or its bake, and Find_Socket is a pure name lookup, so the
+    // last-name cache returns what a fresh lookup would.
+    const FCk_Iskm_BakedPose* Baked = ck::IsValid(_Collection) ? _Collection->Get_BakedPose() : nullptr;
+    auto HasCachedSocket = false;
+    FName CachedSocketName;
+    const FCk_Iskm_BakedSocket* CachedSocket = nullptr;
+
     // Must run in the same processor tick as AdvanceAnimation, on the SAME _Members snapshot PushTile just
-    // rendered. Request_SetTransform is the deferred cross-entity write: HandleRequests applies it later
-    // THIS tick, so the PostTransform flush picks it up the frame its member is PushTiled — no trail.
+    // rendered. A direct write and a request (applied by HandleRequests later THIS tick) both reach the
+    // PostTransform flush the frame the member is PushTiled - no trail.
     for (auto It = _MemberCosmetics.CreateIterator(); It; ++It)
     {
         const int32              MemberIndex = It.Key();
         TArray<FMemberCosmetic>& Cosmetics   = It.Value();
+        const FMember*           Member      = _Members.IsValidIndex(MemberIndex) ? &_Members[MemberIndex] : nullptr;
 
         for (int32 Idx = Cosmetics.Num() - 1; Idx >= 0; --Idx)
         {
@@ -808,15 +888,44 @@ auto
                 continue;
             }   // cosmetic destroyed — prune
 
-            FTransform SocketWorld;
-            if (TryGet_MemberSocketTransform(MemberIndex, C.Socket, SocketWorld) == false)
+            const FCk_Iskm_BakedSocket* Socket = nullptr;
+            if (Member != nullptr && ck::IsValid(Baked, ck::IsValid_Policy_NullptrOnly{}))
+            {
+                if (NOT HasCachedSocket || CachedSocketName != C.Socket)
+                {
+                    HasCachedSocket = true;
+                    CachedSocketName = C.Socket;
+                    CachedSocket = Baked->Find_Socket(C.Socket);
+                }
+                Socket = CachedSocket;
+            }
+
+            if (ck::Is_NOT_Valid(Socket, ck::IsValid_Policy_NullptrOnly{}) || Socket->FrameTransforms.Num() == 0)
             {
                 if (CpuWorkEnabled)
                 { ++CosmeticSocketMisses; }
                 continue;
             }   // no baked socket / bad index — leave it parked
 
+            const auto SocketWorld = ck_iskm_batched_crowd::Get_BakedSocketWorldTransform(
+                *Socket, Member->Inst.CurFrame, Member->WorldXf);
             const auto TargetTransform = C.RelOffset * SocketWorld;
+
+            if (RunsInsideEcsTick && NOT ck_iskm_batched_crowd::Get_RequiresTransformRequest(C.Cosmetic))
+            {
+                // The write compares against the same FFragment_Transform Get_EntityCurrentTransform would return
+                // here (no root component on this path), so the counter reuses its verdict.
+                const auto TargetUnchanged = ck_iskm_batched_crowd::DoWrite_CosmeticTransform(C.Cosmetic, TargetTransform);
+                if (CpuWorkEnabled)
+                {
+                    if (TargetUnchanged)
+                    { ++CosmeticTransformTargetUnchanged; }
+                    else
+                    { ++CosmeticTransformTargetChanged; }
+                }
+                continue;
+            }
+
             if (CpuWorkEnabled)
             {
                 const auto CurrentTransform = UCk_Utils_Transform_UE::Get_EntityCurrentTransform(C.Cosmetic);
@@ -1126,8 +1235,7 @@ auto
     { return false; }
 
     const FMember& M = _Members[InIndex];
-    const int32 Frame = FMath::Clamp(M.Inst.CurFrame, 0, Socket->FrameTransforms.Num() - 1);
-    OutWorld = static_cast<FTransform>(Socket->FrameTransforms[Frame]) * M.WorldXf;
+    OutWorld = ck_iskm_batched_crowd::Get_BakedSocketWorldTransform(*Socket, M.Inst.CurFrame, M.WorldXf);
     return true;
 }
 

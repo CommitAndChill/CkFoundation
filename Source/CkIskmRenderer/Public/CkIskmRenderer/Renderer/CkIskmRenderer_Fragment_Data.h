@@ -5,6 +5,7 @@
 #include "Engine/Scene.h"          // FLightingChannels
 #include "UObject/PerPlatformProperties.h"
 #include "Animation/AnimInstance.h"
+#include "Components/SkinnedMeshComponent.h" // EVisibilityBasedAnimTickOption
 
 #include "CkCore/Macros/CkMacros.h"
 #include "CkCore/Enums/CkEnums.h"
@@ -273,6 +274,12 @@ private:
               meta = (AllowPrivateAccess = true))
     TSoftClassPtr<UAnimInstance> _DefaultAnimInstanceClass;
 
+    // Plan-1 only. Anything but the default also stops notifies and OnAnimationFinished for a proxy
+    // nobody has rendered for a second, so keep the default where gameplay listens to either.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animation",
+              meta = (AllowPrivateAccess = true))
+    EVisibilityBasedAnimTickOption _AnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+
     // ---- modular outfit ----
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Meshes",
@@ -335,6 +342,7 @@ private:
 public:
     CK_PROPERTY_GET(_AnimCollection);
     CK_PROPERTY_GET(_DefaultAnimInstanceClass);
+    CK_PROPERTY_GET(_AnimTickOption);
     CK_PROPERTY_GET(_Submeshes);
     CK_PROPERTY(_BaseOverrideMaterials);
     CK_PROPERTY_GET(_MaxSubmeshPerInstance);

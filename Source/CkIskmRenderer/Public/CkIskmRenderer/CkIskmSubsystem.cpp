@@ -101,6 +101,7 @@ auto
         if (ck::Is_NOT_Valid(Pooled))
         { continue; }
         Pooled->SetVisibility(true);
+        Pooled->SetComponentTickEnabled(true);
         _LiveSKMCs.Add(Pooled);
 #if WITH_EDITOR
         EditorOnly_EnableAnimationTicking(Pooled);
@@ -137,6 +138,8 @@ auto
     // unconditionally so it can never leak to the next borrower, whatever the EndPlay bookkeeping order.
     InComp->SetRenderCustomDepth(false);
     InComp->SetCustomDepthStencilValue(0);
+    // A free component has nothing to tick. Keep this the last component call, so nothing turns the tick back on.
+    InComp->SetComponentTickEnabled(false);
     const auto NumRemoved = _LiveSKMCs.RemoveSwap(InComp);
     CK_ENSURE_IF_NOT(NumRemoved > 0,
         TEXT("Release_BaseSKMC: SKMC [{}] is not live on renderer [{}] (double release or foreign component)"), InComp, this)
