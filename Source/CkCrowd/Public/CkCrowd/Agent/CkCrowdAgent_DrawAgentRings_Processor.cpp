@@ -51,6 +51,24 @@ namespace ck
 {
     auto
         FProcessor_CrowdAgent_DrawAgentRings::
+        DoTick(
+            FCk_Time InDeltaT)
+        -> void
+    {
+        // Both switches are global and live. Gate before TProcessor::DoTick so the disabled default
+        // performs zero query visits.
+        if (NOT UCk_Utils_Crowd_DebugSettings_UE::Get_DrawAgentRings() &&
+            ck_crowd_agent_draw_agent_rings_processor::GetSelectedEntityId() < 0)
+        {
+            _LastVisitedCount = 0;
+            return;
+        }
+
+        TProcessor::DoTick(InDeltaT);
+    }
+
+    auto
+        FProcessor_CrowdAgent_DrawAgentRings::
         ForEachEntity(
             TimeType InDeltaT,
             HandleType InHandle,

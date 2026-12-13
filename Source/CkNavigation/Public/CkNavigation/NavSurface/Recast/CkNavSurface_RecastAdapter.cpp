@@ -437,6 +437,7 @@ namespace ck::nav_surface_recast
 
         Result.Set_Status(ECk_NavSurface_QueryStatus::Success);
         Result.Set_Location(Projected.Location);
+        Result.Set_SurfaceRef(static_cast<int64>(Projected.NodeRef));
         return Result;
     }
 
@@ -466,9 +467,10 @@ namespace ck::nav_surface_recast
             return Result;
         }
 
-        const auto Extent = UCk_Utils_Nav_Settings_UE::Get_NavQueryProjectionExtentVec();
-        auto StartOnMesh = FNavLocation{};
-        if (NOT NavSys->ProjectPointToNavigation(InQuery.Get_Start(), StartOnMesh, Extent, NavData, QueryFilter))
+        auto StartOnMesh = FNavLocation{InQuery.Get_Start(), static_cast<NavNodeRef>(InQuery.Get_StartSurfaceRef())};
+        if (StartOnMesh.NodeRef == INVALID_NAVNODEREF &&
+            NOT NavSys->ProjectPointToNavigation(InQuery.Get_Start(), StartOnMesh,
+                UCk_Utils_Nav_Settings_UE::Get_NavQueryProjectionExtentVec(), NavData, QueryFilter))
         {
             Result.Set_Status(ECk_NavSurface_QueryStatus::NoSurface);
             return Result;

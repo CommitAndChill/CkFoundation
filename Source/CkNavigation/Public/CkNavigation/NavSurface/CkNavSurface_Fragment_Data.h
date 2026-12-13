@@ -166,11 +166,18 @@ private:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, meta = (AllowPrivateAccess = true))
     FGameplayTagContainer _AreaTags;
 
+    // Provider-opaque reference to the surface element _Location landed on (a Recast poly ref); 0 when the
+    // provider has none. Valid only for this frame's surface on the same provider. See
+    // FCk_NavSurface_MoveAlongSurfaceQuery::_StartSurfaceRef.
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, meta = (AllowPrivateAccess = true))
+    int64 _SurfaceRef = 0;
+
 public:
     CK_PROPERTY(_Status);
     CK_PROPERTY(_Location);
     CK_PROPERTY(_SurfaceNormal);
     CK_PROPERTY(_AreaTags);
+    CK_PROPERTY(_SurfaceRef);
 };
 
 // --------------------------------------------------------------------------------------------------------------------
@@ -198,12 +205,18 @@ private:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (AllowPrivateAccess = true))
     FGameplayTag _ProfileTag;
 
+    // Optional: the _SurfaceRef of a projection THIS frame, on the same provider and filter, whose location is
+    // _Start. A provider that understands it walks from there instead of projecting _Start again; 0 projects.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (AllowPrivateAccess = true))
+    int64 _StartSurfaceRef = 0;
+
 public:
     CK_PROPERTY_GET(_Start);
     CK_PROPERTY_GET(_End);
     CK_PROPERTY(_QueryFilter);
     CK_PROPERTY(_QueryFilterOverlay);
     CK_PROPERTY(_ProfileTag);
+    CK_PROPERTY(_StartSurfaceRef);
 
 public:
     CK_DEFINE_CONSTRUCTORS(FCk_NavSurface_MoveAlongSurfaceQuery, _Start, _End);

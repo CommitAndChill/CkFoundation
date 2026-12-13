@@ -124,6 +124,7 @@ namespace ck
         // landed by the time the check runs.
         static auto
         DoConstrain(
+            const TWeakObjectPtr<UWorld>& InWorld,
             TimeType InDeltaT,
             HandleType InHandle,
             const FFragment_Transform& InTransform,
@@ -159,6 +160,10 @@ namespace ck
         // has no second answer to disagree with, so the counter cannot be collected under that
         // pairing at all - and a reader of a zero is owed the reason rather than left to infer one.
         bool _UncountablePairingAnnounced = false;
+
+        // Every agent this pass visits lives in this registry, whose transient entity owns the World: resolved once a
+        // tick instead of once per agent (a per-agent lookup walks the agent's ownership chain).
+        TWeakObjectPtr<UWorld> _World;
     };
 }
 
