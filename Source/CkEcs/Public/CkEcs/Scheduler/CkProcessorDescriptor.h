@@ -63,6 +63,10 @@ enum class ECk_ProcessorPumpPolicy : uint8
 {
     Default,    // Pump-eligible: invoked with DeltaT=0 in the pump phase if MarkedDirtyBy entities exist.
     SkipPump,   // Pump-skipped: only the main Tick phase invokes this processor. Use for time-stepping consumers.
+    // Pump-eligible, but only when a marker version moved after this frame's main Tick began. For a processor that
+    // reads (does not consume) a frame-scoped marker and has no TickRate: its main pass already visited every entity
+    // marked before it ran, so a first pump over the same entities is pure repetition.
+    PumpOnMarkerMoveSinceTick,
 };
 
 // --------------------------------------------------------------------------------------------------------------------

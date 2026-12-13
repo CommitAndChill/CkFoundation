@@ -40,7 +40,7 @@ static TAutoConsoleVariable<bool> CVar_SchedulerVerifyEmptyViewSkip(
     TEXT("ck.Scheduler.VerifyEmptyViewSkip"),
     false,
     TEXT("Re-scan every empty-view-skipped processor each frame and ensure the cached verdict still holds. ")
-    TEXT("Catches registry write paths that bypass the mutation version counters. Dev diagnosis only."),
+    TEXT("Also covers local settle skips. Catches registry write paths that bypass the mutation version counters. Dev diagnosis only."),
     ECVF_Default);
 #endif
 
@@ -57,6 +57,59 @@ DECLARE_CYCLE_STAT(TEXT("Scheduler::LocalSettle"),       STAT_Scheduler_LocalSet
 
 DECLARE_CYCLE_STAT(TEXT("Scheduler::EmptyViewCheck"),    STAT_Scheduler_EmptyViewCheck,    STATGROUP_CkScheduler);
 DECLARE_CYCLE_STAT(TEXT("Scheduler::DebugRecord"),       STAT_Scheduler_DebugRecord,       STATGROUP_CkScheduler);
+
+// --------------------------------------------------------------------------------------------------------------------
+
+namespace ck_processor_scheduler_cpp
+{
+    // Whether a settle participant has work it can consume. The consumable check walks every dead slot of
+    // an in-place pool before it can answer "no", so an empty pool is remembered by marker version. Only
+    // "no live marker" is remembered: a marker the view cannot consume YET becomes consumable through an
+    // exclusion tag whose removal bumps no version of this node's markers.
+    auto
+        Get_HasLocalSettleWork(
+            const ck::FProcessorGraphNode& InNode,
+            const FCk_Registry& InRegistry,
+            bool InUseVersions)
+        -> bool
+    {
+        const auto& ConsumableChecker = InNode._IsDirtyChecker_Consumable
+            ? InNode._IsDirtyChecker_Consumable
+            : InNode._IsDirtyChecker;
+
+        if (NOT InUseVersions or InNode._DirtyMarkerHashes.IsEmpty())
+        { return ConsumableChecker(InRegistry); }
+
+        auto VersionSum = uint64{0};
+        for (const auto MarkerHash : InNode._DirtyMarkerHashes)
+        {
+            VersionSum += InRegistry.Get_DirtyMarkerVersion(MarkerHash);
+        }
+
+        if (VersionSum == InNode._LocalSettleProvenEmptyVersion)
+        {
+#if !UE_BUILD_SHIPPING
+            if (CVar_SchedulerVerifyEmptyViewSkip.GetValueOnGameThread())
+            {
+                CK_ENSURE_IF_NOT(NOT InNode._IsDirtyChecker(InRegistry),
+                    TEXT("Local settle skip verdict for processor [{}] is STALE - its marker gained entities without a "
+                         "version bump. Some registry write path bypasses the mutation counters."),
+                    InNode._ProcessorName)
+                { return ConsumableChecker(InRegistry); }
+            }
+#endif
+            return false;
+        }
+
+        if (NOT InNode._IsDirtyChecker(InRegistry))
+        {
+            InNode._LocalSettleProvenEmptyVersion = VersionSum;
+            return false;
+        }
+
+        return ConsumableChecker(InRegistry);
+    }
+}
 
 // --------------------------------------------------------------------------------------------------------------------
 
@@ -297,6 +350,15 @@ auto
             }
 #endif
 
+            const auto RecordTickVersion = _UseDirtyMarkerVersionShortCircuit
+                and Node._PumpPolicy == ECk_ProcessorPumpPolicy::PumpOnMarkerMoveSinceTick;
+            auto VersionBeforeTick = uint64{0};
+            if (RecordTickVersion)
+            {
+                for (const auto MarkerHash : Node._DirtyMarkerHashes)
+                { VersionBeforeTick += InRegistry.Get_DirtyMarkerVersion(MarkerHash); }
+            }
+
             {
 #if CPUPROFILERTRACE_ENABLED
                 constexpr auto TraceUnconditionally = true;
@@ -305,6 +367,10 @@ auto
 #endif
                 (*Node._Instance)->Tick(InDeltaTime);
             }
+
+            // PRE-tick, as DoPump stores PRE-pump: a marker moved by this tick or anything after it still pumps.
+            if (RecordTickVersion)
+            { Node._LastSeenDirtyVersion = VersionBeforeTick; }
 
 #if !UE_BUILD_SHIPPING
             const auto ProcessorElapsedMs = DebugTimingEnabled
@@ -406,10 +472,8 @@ auto
         for (const auto NodeIndex : InPlan._ParticipantNodeIndices)
         {
             auto& Node = _Partition._Nodes[NodeIndex];
-            const auto& NodeDirtyChecker = Node._IsDirtyChecker_Consumable
-                ? Node._IsDirtyChecker_Consumable
-                : Node._IsDirtyChecker;
-            if (Node._HasDirtyMarker and NOT NodeDirtyChecker(InRegistry))
+            if (Node._HasDirtyMarker and NOT ck_processor_scheduler_cpp::Get_HasLocalSettleWork(
+                    Node, InRegistry, _UseDirtyMarkerVersionShortCircuit))
             { continue; }
 
 #if !UE_BUILD_SHIPPING
@@ -460,10 +524,8 @@ auto
     for (const auto TriggerNodeIndex : InPlan._TriggerNodeIndices)
     {
         const auto& TriggerNode = _Partition._Nodes[TriggerNodeIndex];
-        const auto& TriggerDirtyChecker = TriggerNode._IsDirtyChecker_Consumable
-            ? TriggerNode._IsDirtyChecker_Consumable
-            : TriggerNode._IsDirtyChecker;
-        if (TriggerDirtyChecker(InRegistry))
+        if (ck_processor_scheduler_cpp::Get_HasLocalSettleWork(
+                TriggerNode, InRegistry, _UseDirtyMarkerVersionShortCircuit))
         { StillDirtyNames.Add(TriggerNode._ProcessorName); }
     }
 
@@ -490,10 +552,8 @@ auto
     for (const auto TriggerNodeIndex : InPlan._TriggerNodeIndices)
     {
         const auto& TriggerNode = _Partition._Nodes[TriggerNodeIndex];
-        const auto& TriggerDirtyChecker = TriggerNode._IsDirtyChecker_Consumable
-            ? TriggerNode._IsDirtyChecker_Consumable
-            : TriggerNode._IsDirtyChecker;
-        if (TriggerDirtyChecker(InRegistry))
+        if (ck_processor_scheduler_cpp::Get_HasLocalSettleWork(
+                TriggerNode, InRegistry, _UseDirtyMarkerVersionShortCircuit))
         { return true; }
     }
 

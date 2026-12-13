@@ -53,6 +53,11 @@ namespace ck
         // graph, including a post-snapshot rebuild whose loader writes bypass the version counters.
         mutable uint64 _LastSeenDirtyVersion = kDirtyVersion_ForceEvaluate;
 
+        // The marker version sum at which the settle barrier last saw every marker pool hold no live
+        // entity. Separate from _LastSeenDirtyVersion, which the pump also advances after a pump that
+        // may have left work behind.
+        mutable uint64 _LocalSettleProvenEmptyVersion = kDirtyVersion_ForceEvaluate;
+
         // Main-pass empty-view skip (mirrors FProcessorDescriptor — see ECk_ProcessorEmptyViewPolicy).
         // _LastSeenIncludeVersionSum caches the include types' summed mutation counters exactly as
         // _LastSeenDirtyVersion does above, with the same force-evaluate sentinel.
