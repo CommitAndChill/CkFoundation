@@ -83,19 +83,12 @@ namespace ck
 
     public:
         auto
-        DoTick(
-            TimeType InDeltaT) -> void;
-
-        auto
         ForEachEntity(
             TimeType InDeltaT,
             HandleType InHandle,
             const FFragment_IsmProxy_OutlineApplied& InApplied,
             const FFragment_IsmProxy_Params& InParams,
-            const FFragment_Transform& InTransform) -> void;
-
-    private:
-        TSet<UInstancedStaticMeshComponent*> _ShadowIsms;
+            const FFragment_Transform& InTransform) const -> void;
     };
 
     // --------------------------------------------------------------------------------------------------------------------

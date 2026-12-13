@@ -20,6 +20,14 @@ namespace ck_ism_proxy
     Get_TransformWithLocalOffset(
         const ck::FFragment_IsmProxy_Params& InParams,
         const FTransform& InTransform) -> FTransform;
+
+    // Returns false, and sends nothing, when the instance already holds exactly this transform.
+    CKISMRENDERER_API auto
+    Request_UpdateInstanceTransform_IfChanged(
+        UInstancedStaticMeshComponent& InIsmComp,
+        FPrimitiveInstanceId InInstanceId,
+        const FTransform& InTransform,
+        bool InTransformIsWorldSpace) -> bool;
 }
 
 // --------------------------------------------------------------------------------------------------------------------
@@ -115,9 +123,11 @@ namespace ck
         static constexpr auto NetModeRequirement = ECk_ProcessorNetModeRequirement::CosmeticOnly;
         using TProcessor::TProcessor;
         using MarkedDirtyBy = FTag_Transform_Updated;
+        // FTag_Transform_Updated is cleared once a frame by FProcessor_Transform_Cleanup, never consumed here, so
+        // the first pump would re-visit every instance the main pass just pushed.
+        static constexpr auto PumpPolicy = ECk_ProcessorPumpPolicy::PumpOnMarkerMoveSinceTick;
 
-        // DoTick batches MarkRenderStateDirty across the instances visited by the base view. With no
-        // dirty transforms there is no world lookup, batch state, or render-state work to perform.
+        // With no dirty transforms there is no world lookup, component memo, or render-state work to perform.
         using MainPassRequiredFragments = entt::type_list<FTag_Transform_Updated>;
 
     public:
@@ -136,7 +146,9 @@ namespace ck
 
     private:
         TWeakObjectPtr<UWorld> _World;
-        TSet<UInstancedStaticMeshComponent*> _Isms;
+        // Hierarchical components only. A plain ISM sends moved instances through the scene's instance update;
+        // a hierarchical proxy culls with its own copy of the cluster tree, which only a recreate refreshes.
+        TSet<TWeakObjectPtr<UInstancedStaticMeshComponent>> _MovedHierarchicalIsms;
 #if !WITH_EDITOR
         // Only memoize within one synchronous runtime transform pass. The renderer subsystem remains
         // the cross-frame owner, so teardown and recreated components are resolved again next tick.

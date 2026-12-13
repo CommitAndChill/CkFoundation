@@ -135,27 +135,12 @@ namespace ck
 
     auto
         FProcessor_IsmProxy_CelPattern_TransformSync::
-        DoTick(
-            TimeType InDeltaT)
-        -> void
-    {
-        _ShadowIsms.Reset();
-        TProcessor::DoTick(InDeltaT);
-
-        for (const auto Ism : _ShadowIsms)
-        {
-            Ism->MarkRenderStateDirty();
-        }
-    }
-
-    auto
-        FProcessor_IsmProxy_CelPattern_TransformSync::
         ForEachEntity(
             TimeType InDeltaT,
             HandleType InHandle,
             const FFragment_IsmProxy_CelPatternApplied& InApplied,
             const FFragment_IsmProxy_Params& InParams,
-            const FFragment_Transform& InTransform)
+            const FFragment_Transform& InTransform) const
         -> void
     {
         using namespace ck_ism_cel_pattern_processor;
@@ -165,12 +150,11 @@ namespace ck
         if (ck::Is_NOT_Valid(ShadowIsm) || NOT ShadowIsm->IsValidId(InApplied.Get_ShadowInstanceId()))
         { return; }
 
-        _ShadowIsms.Add(ShadowIsm);
-
         constexpr auto TransformAsWorldSpace = true;
         const auto& NewInstanceTransform = Get_TransformWithLocalOffset(InParams, InTransform.Get_Transform());
 
-        ShadowIsm->UpdateInstanceTransformById(InApplied.Get_ShadowInstanceId(), NewInstanceTransform, TransformAsWorldSpace);
+        ck_ism_proxy::Request_UpdateInstanceTransform_IfChanged(
+            *ShadowIsm, InApplied.Get_ShadowInstanceId(), NewInstanceTransform, TransformAsWorldSpace);
     }
 
     // --------------------------------------------------------------------------------------------------------------------
