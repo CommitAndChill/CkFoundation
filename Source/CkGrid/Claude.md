@@ -32,10 +32,29 @@ Don't flatten the grid into a plain array in a fragment — the Record pattern e
 
 The occupancy layer is record-driven: placements live as child entities in the grid's
 `FFragment_RecordOf_GridPlacements`, and `FProcessor_2dGridOccupancy_StampCells` reconciles the
-cells from that record. It is deliberately **un-gated** (runs every tick) rather than dirty-tagged:
-a destroyed placement is pruned from the record by CkRecord's reverse-link whenever that lands, so
-no dirty tag can be relied on to re-trigger the un-stamp. The desired-vs-stamped diff makes an
-unchanged grid a no-op. Dirty-gating is a candidate optimisation if profiling ever warrants it.
+cells from that record. It is **dirty-gated** by `FTag_2dGridOccupancy_NeedsStamp` on the grid, and
+only a marked grid's record is walked. The valid placement set changes in exactly two ways, and both
+mark the grid:
+
+- an add: `Request_AddPlacement` marks it synchronously. Every add path goes through it (`Request_Place`,
+  load `HydrationApply`, client `SyncReplication`).
+- a removal: a placement stops being valid when it reaches Teardown, whatever destroyed it
+  (`Request_RemovePlacement`, the occupant death-watch, a raw `Request_DestroyEntity`).
+  `FProcessor_2dGridOccupancy_MarkGridOnPlacementEndPlay` marks its grid in the placement's EndPlay
+  window, which is the same tick, before Teardown. CkRecord's reverse-link prune
+  (`FProcessor_RecordEntry_Destructor`) runs in that same EndPlay window, so it never changes the set
+  of an unmarked grid. The marker reads only the placement's own params, so the two need no ordering.
+
+The un-stamp therefore lands on tick N+1 for a placement destroyed on tick N, as it did when the
+processor ran on every grid every tick. StampCells is `SkipPump`, so stamping also keeps its
+main-pass-only timing. The marked walk still compares the valid entries with the list the stamps
+were built from, and stops when they are equal. All of this is only sound because a placement's cells
+are written once, at creation: a move or rotate is a new placement entity. Code that edits
+`FFragment_2dGridPlacement_Params` cells in place would never be re-stamped.
+
+The bounded escape is `FProcessor_2dGridOccupancy_AuditStamps`. Every 2 s it runs the same compare on
+each unmarked grid. A difference means some path changed the placement set without marking the grid.
+It ensures, naming the grid, and re-marks it, so the cells converge on the next tick.
 
 Consequence for readers: the `FTag_2dGridCell_Occupied` stamp and the cell's back-ref lag one
 reconcile tick behind a placement's destruction. `Get_PlacementAt` therefore treats a

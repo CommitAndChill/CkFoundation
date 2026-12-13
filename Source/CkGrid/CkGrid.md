@@ -60,9 +60,14 @@ stamping, replacement, destruction cleanup and grid isolation, plus an informati
 
 ## Occupancy reconciliation
 
-`StampCells` deliberately sweeps every tick: record reverse-links can prune destroyed placements
-without a grid dirty tag, and that must clear the old cell stamps. It builds the desired footprint,
+`StampCells` runs only on a grid carrying `FTag_2dGridOccupancy_NeedsStamp`. `Request_AddPlacement`
+sets it, and `FProcessor_2dGridOccupancy_MarkGridOnPlacementEndPlay` sets it on the placement's grid
+whatever destroyed the placement - the record's reverse-link prune raises no tag of its own, so the
+EndPlay marker is what replaces the old every-tick sweep. A marked grid builds the desired footprint,
 diffs it against the previous footprint, and publishes the result in the same pass.
+`FProcessor_2dGridOccupancy_AuditStamps` re-checks unmarked grids every 2 s and re-marks one whose
+stamps disagree with its placements, behind an ensure naming the missed path (Claude.md, "Occupancy
+reconcile", has the timing and coverage argument).
 
 A private per-grid scratch map reuses allocation between passes. Displaced placement handles are
 cleared immediately; scratch allocations above 256 KiB are released. This buffer is empty between

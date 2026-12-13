@@ -54,6 +54,10 @@ auto
     ck::RecordOf_GridPlacements_Utils::Request_Connect(
         GridBase, Placement, ECk_Record_LabelRequirementPolicy::Optional);
 
+    // Every path that adds a placement comes through here (Request_Place, HydrationApply, client
+    // SyncReplication). Removal is marked by the placement's own EndPlay, whatever destroyed it.
+    InGrid.AddOrGet<ck::FTag_2dGridOccupancy_NeedsStamp>();
+
     // Bind the occupant death-watch at most ONCE: re-binding the same delegate signature trips
     // CkEnsure (ContainsDelegateWithSignature). The handler always reads the CURRENT back-ref, so
     // a re-place just overwrites _Placement; the ref fragment is added in lockstep with the watch.
