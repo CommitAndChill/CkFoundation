@@ -19,6 +19,13 @@ class UCk_Utils_2dGridOccupancy_UE;
 namespace ck
 {
     class FProcessor_2dGridOccupancy_StampCells;
+    class FProcessor_2dGridOccupancy_AuditStamps;
+
+    // --------------------------------------------------------------------------------------------------------------------
+
+    // On the GRID: its valid placement set may differ from the one its cells were stamped from. Added by
+    // Request_AddPlacement and by FProcessor_2dGridOccupancy_MarkGridOnPlacementEndPlay; consumed by StampCells.
+    CK_DEFINE_ECS_TAG(FTag_2dGridOccupancy_NeedsStamp);
 
     // --------------------------------------------------------------------------------------------------------------------
 
@@ -36,11 +43,14 @@ namespace ck
 
     public:
         friend class FProcessor_2dGridOccupancy_StampCells;
+        friend class FProcessor_2dGridOccupancy_AuditStamps;
         friend class ::UCk_Utils_2dGridOccupancy_UE;
 
     private:
         TMap<FIntPoint, FCk_Handle_2dGridPlacement> _StampedCells;
         TMap<FIntPoint, FCk_Handle_2dGridPlacement> _DesiredCellsScratch;
+        // The placements _StampedCells was built from, in record order.
+        TArray<FCk_Handle_2dGridPlacement> _StampedPlacements;
 
     public:
         CK_PROPERTY_GET(_StampedCells);

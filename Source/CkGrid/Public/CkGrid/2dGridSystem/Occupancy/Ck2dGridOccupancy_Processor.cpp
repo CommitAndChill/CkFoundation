@@ -17,7 +17,9 @@
 
 #include "CkRecord/Record/CkRecord_Utils.h"
 
+CK_REGISTER_PROCESSOR(ck::FProcessor_2dGridOccupancy_MarkGridOnPlacementEndPlay);
 CK_REGISTER_PROCESSOR(ck::FProcessor_2dGridOccupancy_StampCells);
+CK_REGISTER_PROCESSOR(ck::FProcessor_2dGridOccupancy_AuditStamps);
 CK_REGISTER_PROCESSOR(ck::FProcessor_2dGridOccupancy_Replicate);
 CK_REGISTER_PROCESSOR(ck::FProcessor_2dGridOccupancy_SyncReplication);
 
@@ -26,12 +28,52 @@ CK_REGISTER_PROCESSOR(ck::FProcessor_2dGridOccupancy_SyncReplication);
 namespace ck_2d_grid_occupancy_processor
 {
     constexpr auto DesiredCellsScratchMaxBytes = 256 * 1024;
+
+    // True when the grid's valid placements, in record order, are exactly the ones its stamps were built from.
+    auto
+        Get_IsStampedPlacementListCurrent(
+            const FCk_Handle& InGrid,
+            const TArray<FCk_Handle_2dGridPlacement>& InStampedPlacements)
+        -> bool
+    {
+        auto PlacementCount = 0;
+        auto AllMatch = true;
+
+        ck::RecordOf_GridPlacements_Utils::ForEach_ValidEntry(InGrid,
+        [&](FCk_Handle_2dGridPlacement InPlacement)
+        {
+            AllMatch = AllMatch
+                && InStampedPlacements.IsValidIndex(PlacementCount)
+                && InStampedPlacements[PlacementCount] == InPlacement;
+            ++PlacementCount;
+        });
+
+        return AllMatch && PlacementCount == InStampedPlacements.Num();
+    }
 }
 
 // --------------------------------------------------------------------------------------------------------------------
 
 namespace ck
 {
+    auto
+        FProcessor_2dGridOccupancy_MarkGridOnPlacementEndPlay::
+        ForEachEntity(
+            TimeType InDeltaT,
+            HandleType InHandle,
+            const FFragment_2dGridPlacement_Params& InParams)
+        -> void
+    {
+        // A grid that is itself tearing down is not stamped again (StampCells ignores pending kill).
+        auto Grid = InParams.Get_Grid();
+        if (ck::Is_NOT_Valid(Grid))
+        { return; }
+
+        Grid.AddOrGet<FTag_2dGridOccupancy_NeedsStamp>();
+    }
+
+    // --------------------------------------------------------------------------------------------------------------------
+
     auto
         FProcessor_2dGridOccupancy_StampCells::
         ForEachEntity(
@@ -40,13 +82,24 @@ namespace ck
             FFragment_2dGridOccupancy& In2dGridOccupancy) const
         -> void
     {
+        InHandle.Remove<MarkedDirtyBy>();
+
         auto GridBase = FCk_Handle{InHandle};
+        auto& StampedPlacements = In2dGridOccupancy._StampedPlacements;
+
+        // An add and a removal inside one tick can leave the list unchanged; then the stamps already hold.
+        if (ck_2d_grid_occupancy_processor::Get_IsStampedPlacementListCurrent(GridBase, StampedPlacements))
+        { return; }
+
         auto Desired = MoveTemp(In2dGridOccupancy._DesiredCellsScratch);
         Desired.Reset();
+        StampedPlacements.Reset();
 
         RecordOf_GridPlacements_Utils::ForEach_ValidEntry(GridBase,
         [&](FCk_Handle_2dGridPlacement InPlacement)
         {
+            StampedPlacements.Add(InPlacement);
+
             const auto& Params = InPlacement.Get<FFragment_2dGridPlacement_Params>();
             for (const auto& Coord : Params.Get_Cells())
             {
@@ -91,6 +144,29 @@ namespace ck
         { Desired.Reset(); }
 
         In2dGridOccupancy._DesiredCellsScratch = MoveTemp(Desired);
+    }
+
+    // --------------------------------------------------------------------------------------------------------------------
+
+    auto
+        FProcessor_2dGridOccupancy_AuditStamps::
+        ForEachEntity(
+            TimeType InDeltaT,
+            HandleType InHandle,
+            const FFragment_2dGridOccupancy& In2dGridOccupancy)
+        -> void
+    {
+        // The walk is validation-only, so it lives in the predicate and goes away with the ensure checks.
+        CK_ENSURE_IF_NOT(ck_2d_grid_occupancy_processor::Get_IsStampedPlacementListCurrent(
+                FCk_Handle{InHandle}, In2dGridOccupancy._StampedPlacements),
+            TEXT("Grid [{}] has a placement set its cells were not stamped from, and nothing marked it with "
+                 "FTag_2dGridOccupancy_NeedsStamp. Some path added or removed a placement without going through "
+                 "Request_AddPlacement or the placement's EndPlay. Re-marking the grid so its cells converge."),
+            InHandle)
+        {
+            InHandle.AddOrGet<FTag_2dGridOccupancy_NeedsStamp>();
+            return;
+        }
     }
 
     // --------------------------------------------------------------------------------------------------------------------
