@@ -433,6 +433,7 @@ auto
     }
 
     auto ByteWriterV3 = FBufferArchive{};
+    ByteWriterV3.Reserve(_LastSavedByteCount);
     auto HeaderV3 = FCk_Snapshot_HeaderV3{};
     auto SuppressedSaveKeys = _SuppressedSaveKeys.Array();
     SuppressedSaveKeys.Sort([](const FGuid& InA, const FGuid& InB)
@@ -469,6 +470,7 @@ auto
     SaveGame->_HeaderV3 = HeaderV3;
     SaveGame->_SnapshotBytesV3 = MoveTemp(static_cast<TArray<uint8>&>(ByteWriterV3));
     const auto SavedByteCount = SaveGame->_SnapshotBytesV3.Num();
+    _LastSavedByteCount = SavedByteCount;
 
     // The two halves of SaveGameToSlot, kept apart because only the io leg could ever move off the game
     // thread — AsyncSaveGameToSlot runs SaveGameToMemory inline (GameplayStatics.cpp:2403).
@@ -1043,7 +1045,7 @@ auto
     auto Reader = FMemoryReader{InBytes, /*bIsPersistent=*/true};
     constexpr auto LoadIfFindFails = true;
     auto Proxy = FObjectAndNameAsStringProxyArchive{Reader, LoadIfFindFails};
-    Proxy.ArIsSaveGame = false;      // symmetric with ck::snapshot::SerializeInstancedStruct
+    Proxy.ArIsSaveGame = false;      // symmetric with the capture's Serialize_OwnedStruct
     Proxy.SetIsPersistent(true);
 
     const auto World = GetWorld();

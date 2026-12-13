@@ -573,6 +573,7 @@ private:
 
     bool _SnapshotInProgress = false;
     int32 _LastPumpCount = 0;
+    int32 _LastSavedByteCount = 0; // sizes the next capture's buffer; 0 until this session's first save
 
     bool _LoadInProgress = false;
     ELoadPhase _LoadPhase = ELoadPhase::Idle;

@@ -1330,7 +1330,7 @@ namespace ck::snapshot
             return Result;
         }
 
-        // The read-side mirror of the capture's SerializeInstancedStruct, with two deliberate differences: the
+        // The read-side mirror of the capture's Serialize_OwnedStruct, with two deliberate differences: the
         // proxy's LoadIfFindFails is the caller's policy rather than an unconditional true, and the snapshot context
         // is DEFAULT-constructed — no saved-id map and no registry, so RemapHandles writes each handle's raw saved
         // id straight back and never re-homes it onto a live world.
