@@ -117,6 +117,16 @@ Mirror of `CkIsmRenderer` — Renderer (shared per-AnimCollection) + Proxy (per-
 - `Release_BaseSKMC` unconditionally clears Custom Depth + stencil value before returning a SKMC to the pool. This is
   pool hygiene, not outline bookkeeping — even if the outline EndPlay processor ran out of order or never ran, the
   next borrower must never inherit a stale silhouette.
+- `Release_BaseSKMC` also turns the component tick off and `Acquire_BaseSKMC` turns it back on, so free pooled
+  components cost nothing per frame.
+- `UCk_IskmRenderer_Data::_AnimTickOption` (Plan-1 only, default `AlwaysTickPoseAndRefreshBones`) is the engine's
+  `VisibilityBasedAnimTickOption`, applied to the BaseSKMC by Setup on every acquire. `OnlyTickPoseWhenRendered` suits
+  set dressing that only plays sequences: an unrendered figure holds its pose and resumes from the same time. Costs:
+  - Notifies, sockets and `OnAnimationFinished` stall while the proxy is unrendered. A rendered shadow counts as rendered.
+  - Draining requests on an unrendered proxy evaluates its pose and morphs once on the game thread. In a cooked game
+    the render thread may still draw the previous pose for about one frame when the proxy comes into view (the engine
+    does not send bones for an unrendered mesh); the editor always sends them and hides this.
+  - Nothing is ever rendered under `-nullrhi`, so opted-in proxies always hold there.
 
 ---
 
@@ -362,9 +372,15 @@ members in its own `AActor::Tick` — a second clock, unordered against the ECS 
 (ECS entities synced by the transform pipeline) up to a frame behind the member they follow. Now one controller entity
 per crowd carries `ck::FFragment_IskmCrowd_Controller` and `FProcessor_IskmCrowd_Advance` ticks it in
 `FGroup_Transform_SyncFrom`: AFTER the flip driver's `Gameplay_Script` member-world writes (member is current, not
-agent-lagged) and BEFORE `FGroup_Transform`'s HandleRequests (so a cosmetic's `Request_SetTransform` — the deferred
-cross-entity write, safe against scheduler write-ordering — lands the SAME tick). Member `PushTile` and cosmetic both
-reach the `FGroup_PostTransform` render flush the same frame.
+agent-lagged) and BEFORE `FGroup_Transform`'s HandleRequests (so a cosmetic's `Request_SetTransform` lands the SAME
+tick). Member `PushTile` and cosmetic both reach the `FGroup_PostTransform` render flush the same frame.
+
+**Cosmetic writes are direct unless something else owns the transform.** `DriveCosmetics` writes `FFragment_Transform`
+straight and adds `FTag_Transform_Updated`, skipping an unchanged pose. It falls back to `Request_SetTransform` when the
+cosmetic already has queued transform requests (the crowd must stay the last writer), a root component, a mesh-socket
+anchor, a scene node, an interpolation goal or a pending restore rebase, and always in editor previews: those run from
+`UCk_IskmRenderer_Subsystem_UE::Tick`, outside the ECS tick, where the next `FProcessor_Transform_Cleanup` would clear the
+tag before any consumer read it.
 
 **Plan-2 game-side custom-data layout.** Shader per-instance floats [0]/[1] are the animation frame bits (rejected for
 game writes); [2..15] map to `FInstance::UserData[0..13]` and are owned by the game. BusterBlock's layout (see BB

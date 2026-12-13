@@ -195,6 +195,9 @@ namespace ck
 
         SKMC->SetSkeletalMesh(AnimCollection->Get_DefaultMesh());
         ck::iskm::Apply_RenderProfile(*SKMC, *RendererData);
+        // Set after registration: with OnlyTickPoseWhenRendered, the engine's OnRegister turns the component
+        // tick off for good when the app cannot render.
+        SKMC->VisibilityBasedAnimTickOption = RendererData->Get_AnimTickOption();
         for (auto MatIdx = 0; MatIdx < RendererData->Get_BaseOverrideMaterials().Num(); ++MatIdx)
         {
             if (auto* Mat = RendererData->Get_BaseOverrideMaterials()[MatIdx].Get())
@@ -361,6 +364,21 @@ namespace ck
 
                 Result = ECk_Request_OperationResult::Succeeded;
             }, RequestsCopy[Index]);
+        }
+
+        // Every proxy keeps its Requests fragment, so most visits have nothing to drain.
+        // Once per drain, after any morphs: an unrendered proxy that skips its pose tick would otherwise come into view
+        // with its old pose or face. WasRecentlyRendered, not bRecentlyRendered: only the component tick refreshes that
+        // flag, so it is stale on a pooled component. 0.9s stays inside the engine's own 1s window, so a proxy skipped
+        // here is still ticking its pose.
+        if (auto* SKMC = InIskmProxy.Get_BaseSKMC().Get();
+            NOT RequestsCopy.IsEmpty() &&
+            ck::IsValid(SKMC) &&
+            SKMC->VisibilityBasedAnimTickOption != EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones &&
+            NOT SKMC->WasRecentlyRendered(0.9f))
+        {
+            SKMC->TickAnimation(0.0f, false);
+            SKMC->RefreshBoneTransforms();
         }
 
         InHandle.Try_Remove<FTag_IskmProxy_PendingAssetLoad>();

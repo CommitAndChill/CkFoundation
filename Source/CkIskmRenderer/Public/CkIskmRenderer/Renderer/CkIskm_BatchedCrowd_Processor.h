@@ -34,8 +34,9 @@ namespace ck
         CK_PROPERTY_GET(_Crowd);
     };
 
-    // MUST stay in FGroup_Transform_SyncFrom: after Gameplay_Script has set member world transforms, and before
-    // FGroup_Transform applies requests, so a cosmetic's queued Request_SetTransform lands the SAME tick.
+    // MUST stay in FGroup_Transform_SyncFrom: after Gameplay_Script has set member world transforms and after the
+    // transform cleanup (a cosmetic's direct write adds FTag_Transform_Updated), and before FGroup_Transform applies
+    // requests, so a cosmetic's queued Request_SetTransform lands the SAME tick.
     class CKISKMRENDERER_API FProcessor_IskmCrowd_Advance : public ck_exp::TProcessor<
         FProcessor_IskmCrowd_Advance,
         FCk_Handle,
