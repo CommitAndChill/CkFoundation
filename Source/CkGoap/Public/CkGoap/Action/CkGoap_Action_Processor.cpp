@@ -305,18 +305,25 @@ auto
 	(void)InDeltaT;
 
 	// Dirty / initial-plan tags stay set while disabled, so a re-enable resumes
-	// from the deferred state.
+	// from the deferred state. The candidate tag does not: Request_SetEnableToggle re-marks it.
 	if (InPlannerComp.Get_EnableToggle() == ECk_EnableDisable::Disable)
-	{ return; }
+	{
+		InHandle.Try_Remove<FTag_Goap_Planner_ReplanCandidate>();
+		return;
+	}
 
 	// Planner-side Setup (cycle detection + goal resolution) must land first.
 	if (InHandle.Has<FTag_Goap_Planner_RequiresSetup>())
 	{ return; }
 
 	// A promoted mid-tier Planner has no _Resolved until its activation walk runs;
-	// without this gate a premature Plan request fires a spurious PlanFailed.
+	// without this gate a premature Plan request fires a spurious PlanFailed. DoActivatePlanner
+	// re-marks the candidate once it resolves, so an inactive sub-planner leaves the view here.
 	if (ck::Is_NOT_Valid(InWSSource.Get_Resolved()))
-	{ return; }
+	{
+		InHandle.Try_Remove<FTag_Goap_Planner_ReplanCandidate>();
+		return;
+	}
 
 	const auto IsInitialPlanPending = InHandle.Has<FTag_Goap_Planner_RequiresInitialPlan>();
 	const auto WSDirty   = InHandle.Has<FTag_Goap_Dirty_WorldState>();
