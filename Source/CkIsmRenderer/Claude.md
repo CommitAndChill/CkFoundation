@@ -161,9 +161,18 @@ wins.
   has the same guarded completion/request-handle cleanup as the general lane, and is cancelled with
   `Failed_Cancelled` during EndPlay if still pending.
   If both lanes target the same index in one frame, the late lane wins by group order.
-- Pushing a previous-instance transform (`SetPreviousTransformById`) from `FProcessor_IsmProxy_TransformInstance`
-  was tried for TSR dithering and appeared to do nothing while costing CPU; the call was removed. It also
-  requires `SetHasPerInstancePrevTransform(true)`, which is not exposed as a renderer param.
+- **Only the `Recreate` update policy has per-instance previous transforms.** It re-adds every instance each tick
+  with a fresh previous transform. An `Update` renderer never refreshes them, so enabling
+  `SetHasPerInstancePrevTransforms` there makes the engine's in-place instance update
+  (`FPrimitiveSceneProxy::UpdateInstances_RenderThread` sets `bAlwaysHasVelocity`) draw velocity from each
+  instance's SPAWN pose: motion blur and TSR smear every moved instance. Moved `Update` instances therefore emit
+  no object velocity. Giving them a correct one means pushing the previous transform on every move AND on the
+  frame after the last move.
+- **A moved instance does not recreate the component's render state.** `UpdateInstanceTransformById` reaches the
+  scene proxy, bounds and shadows through `UPrimitiveComponent`'s instance update. Do not add
+  `MarkRenderStateDirty` to a transform path: it rebuilds the whole proxy for one moved instance. The exception is
+  a hierarchical (HISM) component, whose proxy culls with its own copy of the cluster tree. All pushes go through
+  `ck_ism_proxy::Request_UpdateInstanceTransform_IfChanged`, which sends nothing for an identical transform.
 
 ---
 

@@ -16,6 +16,8 @@
 #include "CkEcs/Request/CkRequest_Completion.h"
 #include "CkEcs/Scheduler/CkProcessorRegistration.h"
 
+#include <Components/HierarchicalInstancedStaticMeshComponent.h>
+
 // --------------------------------------------------------------------------------------------------------------------
 
 DECLARE_CYCLE_STAT(TEXT("Ism::FindRendererIsmComp"),    STAT_CkIsm_FindRendererIsmComp,    STATGROUP_CkIsmRenderer);
@@ -54,6 +56,28 @@ namespace ck_ism_proxy
         const auto& CombinedScale = InTransform.GetScale3D() * InParams.Get_ScaleMultiplier();
 
         return FTransform{ CombinedRotation, CombinedLocation, CombinedScale };
+    }
+
+    auto
+        Request_UpdateInstanceTransform_IfChanged(
+            UInstancedStaticMeshComponent& InIsmComp,
+            FPrimitiveInstanceId InInstanceId,
+            const FTransform& InTransform,
+            bool InTransformIsWorldSpace)
+        -> bool
+    {
+        // Composed exactly as UInstancedStaticMeshComponent::UpdateInstanceTransform stores it, so the compare is exact.
+        const auto LocalTransform = InTransformIsWorldSpace
+            ? InTransform.GetRelativeTransform(InIsmComp.GetComponentTransform())
+            : InTransform;
+
+        if (const auto InstanceIndex = InIsmComp.GetInstanceIndexForId(InInstanceId);
+            InIsmComp.PerInstanceSMData.IsValidIndex(InstanceIndex) &&
+            InIsmComp.PerInstanceSMData[InstanceIndex].Transform == LocalTransform.ToMatrixWithScale())
+        { return false; }
+
+        InIsmComp.UpdateInstanceTransformById(InInstanceId, InTransform, InTransformIsWorldSpace);
+        return true;
     }
 }
 
@@ -312,7 +336,7 @@ namespace ck
         {
             InHandle.AddOrGet<ck::FTag_IsmProxy_Movable>();
 
-            if (InHandle.Has<ck::FFragment_Transform_Previous>())
+            if (NOT IsmComp->PerInstancePrevTransform.IsEmpty() && InHandle.Has<ck::FFragment_Transform_Previous>())
             {
                 const auto& PreviousTransform = InHandle.Get<ck::FFragment_Transform_Previous>();
                 const auto& PreviousTransformWithLocalOffset = Get_TransformWithLocalOffset(PreviousTransform.Get_Transform());
@@ -340,14 +364,17 @@ namespace ck
     {
         _World = UCk_Utils_EntityLifetime_UE::Get_WorldForEntity(_TransientEntity);
 
-        _Isms.Reset();
+        _MovedHierarchicalIsms.Reset();
 #if !WITH_EDITOR
         _IsmComponentsByRendererData.Reset();
 #endif
         TProcessor::DoTick(InDeltaT);
 
-        for (const auto Ism : _Isms)
+        for (const auto& Ism : _MovedHierarchicalIsms)
         {
+            if (ck::Is_NOT_Valid(Ism))
+            { continue; }
+
             Ism->MarkRenderStateDirty();
         }
     }
@@ -376,8 +403,6 @@ namespace ck
         if (ck::Is_NOT_Valid(IsmComp) || NOT IsmComp->IsValidId(InstanceId))
         { return; }
 
-        _Isms.Add(IsmComp.Get());
-
         const auto& Get_TransformWithLocalOffset = [&](const FTransform& Transform) -> FTransform
         {
             const auto& CombinedLocation = Transform.GetLocation() + InParams.Get_LocalLocationOffset();
@@ -394,10 +419,16 @@ namespace ck
 
         {
             SCOPE_CYCLE_COUNTER(STAT_CkIsm_UpdateInstanceTransform);
-            INC_DWORD_STAT(STAT_CkIsm_InstancesTransformed);
 
-            IsmComp->UpdateInstanceTransformById(InstanceId, NewInstanceTransform, TransformAsWorldSpace);
+            if (NOT ck_ism_proxy::Request_UpdateInstanceTransform_IfChanged(
+                *IsmComp, InstanceId, NewInstanceTransform, TransformAsWorldSpace))
+            { return; }
+
+            INC_DWORD_STAT(STAT_CkIsm_InstancesTransformed);
         }
+
+        if (IsmComp->IsA<UHierarchicalInstancedStaticMeshComponent>())
+        { _MovedHierarchicalIsms.Add(IsmComp); }
 
         ck::ismrenderer::VeryVerbose(TEXT("Updating ISM Proxy [{}] instance transform to [{}]"), InHandle, NewInstanceTransform);
     }

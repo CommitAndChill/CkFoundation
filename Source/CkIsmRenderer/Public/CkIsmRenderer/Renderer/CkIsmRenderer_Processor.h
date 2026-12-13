@@ -132,10 +132,10 @@ namespace ck
             }
             case ECk_Mobility::Movable:
             {
-                // TODO: We tried to set previous transforms for better TSR results. However, that was not the case.
-                // UDN promises that UE5.4 should have the renderer automatically setting previous transform to
-                // make the TSR work properly (however in our testing in 5.4, that's not the case)
-                InIsmActorComp->SetHasPerInstancePrevTransforms(true);
+                // Only Recreate re-adds its instances with a fresh previous transform every tick. With Update the
+                // previous transform would stay at the spawn pose and every moved instance would smear.
+                InIsmActorComp->SetHasPerInstancePrevTransforms(
+                    Params->Get_UpdatePolicy() == ECk_Ism_InstanceUpdatePolicy::Recreate);
                 _RendererEntity.Add<FTag_IsmRenderer_Movable>();
                 break;
             }
