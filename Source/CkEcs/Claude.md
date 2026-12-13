@@ -234,6 +234,13 @@ public:
 
 `SkipPump` keeps the dirty-marker metadata for diagnostics + scheduler edges, but the pump phase is bypassed.
 
+`PumpOnMarkerMoveSinceTick` is for a processor that reads a frame-scoped marker it does not consume (cleared once a
+frame by someone else) and has no `TickRate`. The main pass records the PRE-tick marker version as `LastSeen`, so the
+first pump runs it only if the marker moved after its main tick began. Without it, every marker bump earlier in the
+frame (an `AddOrGet` of an already-present tag, last frame's Cleanup) makes the first pump re-visit every entity the
+main pass just handled. Canonical user: `FProcessor_IsmProxy_TransformInstance` on `FTag_Transform_Updated`. Never
+opt in a rate-limited processor: its `Tick` can skip `DoTick`, and recording the version would then drop real work.
+
 `SkipPump` is required only when BOTH hold: (1) the processor reads a STICKY marker it does NOT consume (canonical: `FTag_EulerIntegrator_NeedsUpdate`, present for as long as the entity participates in integration), AND (2) it is not idempotent w.r.t. `DeltaT` — e.g. an apply-offset consumer that enqueues a `Request_AddLocationOffset` every run, where pumping re-applies the same `DistanceOffset` and multiplies observed motion by the pass count. Either condition alone is fine.
 
 The pump short-circuit is **load-bearing, not an optimisation**: `Has_AnyEntityWith` reports a tombstone-only (`in_place_delete`) marker pool as non-empty forever after first use, so without the version compare every ever-used marker processor phantom-pumps every frame. Per-hash versions are monotonic, so their sum is too. `DoPump` stores the PRE-pump version deliberately — work the pump added recursively (EntityScript `Construct` → `DefineState` → `AddTask` queueing a SpawnEntity request) must still be observed by the next pass; storing the POST-pump version absorbs it into `LastSeen` and defers it a frame (the cascade bug). A pump that provably visited zero entities does not count as work when scheduling further passes; `-1` means a custom `DoTick` reports no count and is treated conservatively as work.
@@ -251,6 +258,8 @@ using LocalSettleAfter = FGroup_MyDerivedProducers;
 At that group's end, the scheduler replays the opted-in canonical processors in their existing topological order with `DeltaT=0`. Replay membership alone never activates a barrier. A consumed-marker processor explicitly opts into activation with `static constexpr auto LocalSettleTrigger = true`; this separation prevents an otherwise replay-safe participant's sticky marker from accidentally driving non-convergent passes. Marker-less and non-trigger participants are ordered replay steps only. This makes downstream composition explicit without registering a second processor type or replaying an entire group of unrelated/time-sensitive systems.
 
 Every participant must be safe to pump (`SkipPump` is rejected), must precede the barrier in the main graph, and shares the scheduler's normal per-frame pump-pass budget. A barrier runs in the load kernel only when every participant declares `RunsDuringLoad`. A trigger must declare a dirty marker, and that marker must be a consumed queue or other monotonically convergent work — never sticky state such as `FTag_Transform_Updated`.
+
+The barrier remembers, per processor, the marker version at which its marker pools held no live entity, and skips the check until a version moves (`_EnableDirtyMarkerPumpShortCircuit` turns this off with the pump's own short-circuit). It never remembers "live marker, nothing consumable", because an exclusion tag can come off without moving the marker's version. `ck.Scheduler.VerifyEmptyViewSkip 1` re-checks each skip.
 
 ### The `-1` visited-count contract, and who is in it
 
