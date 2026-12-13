@@ -30,11 +30,9 @@ static struct FCkDynamicFragmentsSaveHandlerRegistrar
                 if (NOT InEntity.Has<ck::FFragment_DynamicFragment_Data>())
                 { return {}; }
 
-                auto Fragments = UCk_Utils_DynamicFragment_UE::Get_AllFragments(InEntity);
-                Fragments.RemoveAll([](const FInstancedStruct& InEntry)
-                {
-                    return ck::Get_FragmentPosture(InEntry.GetScriptStruct()) == ECk_Snapshot_Posture::Session;
-                });
+                auto Fragments = UCk_Utils_DynamicFragment_UE::Get_AllFragments_If(InEntity,
+                    [](const UScriptStruct* InType) -> bool
+                    { return ck::Get_FragmentPosture(InType) != ECk_Snapshot_Posture::Session; });
                 if (Fragments.IsEmpty())
                 { return {}; }
 

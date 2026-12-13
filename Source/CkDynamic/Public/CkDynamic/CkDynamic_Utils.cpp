@@ -226,16 +226,7 @@ auto
     Storage.remove(Entity);
     InHandle.Get_RegistryView().BumpDirtyMarkerVersion(Get_DirtyMarkerHash(InStructType));
 
-    const auto HasOtherFragments = ck::algo::AnyOf(InHandle.Get_RegistryView().Storage(), [Entity](const auto& Pair)
-    {
-        const auto& Pool = Pair.second;
-        return Pool.info() == entt::type_id<ck::FFragment_DynamicFragment_Data>() && Pool.contains(Entity);
-    });
-
-    if (NOT HasOtherFragments)
-    {
-        InHandle.Try_Remove<ck::FFragment_DynamicFragment_Data>();
-    }
+    // The presence marker stays once added; only entity destruction clears it.
 
     // Immediate mutation — nothing is enqueued, so completion is synchronous on this stack.
     InDelegate.ExecuteIfBound(InHandle, ECk_Request_OperationResult::Succeeded);
@@ -524,6 +515,16 @@ auto
         const FCk_Handle& InHandle)
     -> TArray<FInstancedStruct>
 {
+    return Get_AllFragments_If(InHandle, [](const UScriptStruct*) -> bool { return true; });
+}
+
+auto
+    UCk_Utils_DynamicFragment_UE::
+    Get_AllFragments_If(
+        const FCk_Handle& InHandle,
+        const TFunctionRef<bool(const UScriptStruct*)>& InPredicate)
+    -> TArray<FInstancedStruct>
+{
     if (ck::Is_NOT_Valid(InHandle) || NOT InHandle.Has<ck::FFragment_DynamicFragment_Data>())
     { return {}; }
 
@@ -557,7 +558,7 @@ auto
         const auto& Fragment = Pool->get(Entity);
 
         if (const auto& StructData = Fragment.Get_StructData();
-            ck::IsValid(StructData))
+            ck::IsValid(StructData) && InPredicate(StructData.GetScriptStruct()))
         {
             Result.Add(StructData);
         }

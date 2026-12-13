@@ -8,6 +8,7 @@
 #include <Misc/CoreDelegates.h>
 #include <Misc/ScopeExit.h>
 #include <HAL/IConsoleManager.h>
+#include <ProfilingDebugging/CpuProfilerTrace.h>
 #include <UObject/FastReferenceCollector.h>
 #include <UObject/Package.h>
 #include <UObject/UObjectArray.h>
@@ -634,18 +635,22 @@ namespace ck_deferred_asset_init_angelscript
         // With FSimpleReferenceProcessorBase the collector reports only the DIRECT references of these objects
         // (same usage as the engine's VerifyGCAssumptions), so every edge handled is a disregard→X edge.
         auto InitialObjects = TArray<UObject*>{};
-        for (const auto* PackageName : AsPackageNames)
         {
-            auto* Package = FindObject<UPackage>(nullptr, PackageName);
-            if (Package == nullptr)
-            { continue; }
+            TRACE_CPUPROFILER_EVENT_SCOPE(CkDeferredAssetInit_GatherDisregardObjects);
 
-            constexpr auto bIncludeNestedObjects = true;
-            ForEachObjectWithOuter(Package, [&](UObject* InObject)
+            for (const auto* PackageName : AsPackageNames)
             {
-                if (GUObjectArray.IsDisregardForGC(InObject))
-                { InitialObjects.Add(InObject); }
-            }, bIncludeNestedObjects);
+                auto* Package = FindObject<UPackage>(nullptr, PackageName);
+                if (Package == nullptr)
+                { continue; }
+
+                constexpr auto bIncludeNestedObjects = true;
+                ForEachObjectWithOuter(Package, [&](UObject* InObject)
+                {
+                    if (GUObjectArray.IsDisregardForGC(InObject))
+                    { InitialObjects.Add(InObject); }
+                }, bIncludeNestedObjects);
+            }
         }
 
         if (InitialObjects.IsEmpty())
@@ -657,7 +662,10 @@ namespace ck_deferred_asset_init_angelscript
         auto Processor = FCkAsDisregardRootingProcessor{};
         auto Context   = UE::GC::FWorkerContext{};
         Context.SetInitialObjectsUnpadded(InitialObjects);
-        CollectReferences(Processor, Context);
+        {
+            TRACE_CPUPROFILER_EVENT_SCOPE(CkDeferredAssetInit_ScanDisregardReferences);
+            CollectReferences(Processor, Context);
+        }
 
         // Runs every GC — only log when something new was rooted, so steady-state passes stay silent.
         if (Processor.NewlyRooted > 0)
