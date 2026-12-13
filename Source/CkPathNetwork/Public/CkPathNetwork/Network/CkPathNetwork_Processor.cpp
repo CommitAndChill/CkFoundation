@@ -22,6 +22,10 @@
 #include "CkNavigation/NavSurface/CkNavSurface_Utils.h"
 #include "CkNavigation/Settings/CkNav_ProjectSettings.h"
 
+#include <HAL/IConsoleManager.h>
+#include <HAL/PlatformTime.h>
+#include <Misc/App.h>
+
 #include <array>
 #include <type_traits>
 
@@ -80,6 +84,32 @@ namespace ck_pathnetwork_processor
     constexpr auto ClearanceProjectionVerticalExtentCm = 100.0f;
     constexpr auto ClearanceImprovementEpsilonCm = 1.0f;
     constexpr auto OffPathSimplificationMaximumVerticalDeviationCm = 10.0f;
+    constexpr auto RouteTimeBudgetFrameFraction = 0.1;
+    constexpr auto RouteBacklogFramesBeforeCountOnly = 8;
+
+    static TAutoConsoleVariable<float> CVarRouteTimeBudgetMsOverride(
+        TEXT("ck.PathNetwork.RouteTimeBudgetMsOverride"),
+        -1.0f,
+        TEXT("Exact route-planning time budget per frame in milliseconds, replacing the project setting and its\n")
+        TEXT("growth on long frames. 0 = no time limit. Negative = use the project setting (default)."),
+        ECVF_Default);
+
+    // The frame time comes from the app rather than the processor's delta: the first visit of a frame can be a pump
+    // pass, whose delta is zero, and the processor's delta also follows time dilation.
+    auto
+    Get_RouteTimeBudgetSeconds()
+        -> double
+    {
+        if (const auto OverrideMs = CVarRouteTimeBudgetMsOverride.GetValueOnAnyThread();
+            OverrideMs >= 0.0f)
+        { return OverrideMs * 0.001; }
+
+        const auto ConfiguredMs = UCk_Utils_PathNetwork_Settings_UE::Get_MaxRouteQueryMillisecondsPerFrame();
+        if (ConfiguredMs <= 0.0f)
+        { return 0.0; }
+
+        return FMath::Max(ConfiguredMs * 0.001, FApp::GetDeltaTime() * RouteTimeBudgetFrameFraction);
+    }
 
     // Outcome drives repricing: PathFailed prices the hop out, NoNavmesh legs are never repriced
     // (they fall back to a straight line).
@@ -971,6 +1001,21 @@ namespace ck
         {
             _BudgetFrame = GFrameCounter;
             _BudgetRemainingThisTick = UCk_Utils_PathNetwork_Settings_UE::Get_MaxRouteQueriesPerFrame();
+            _TimeBudgetSeconds = ck_pathnetwork_processor::Get_RouteTimeBudgetSeconds();
+            _TimeSpentSeconds = 0.0;
+
+            if (_TimeBudgetSeconds > 0.0)
+            {
+                // Service order is not oldest-first, so a deep queue has to drain at the count budget, or its
+                // oldest routes reach their consumer's pending timeout.
+                auto PendingFollowers = 0;
+                _TransientEntity.View<FFragment_PathNetworkFollower_Requests>().ForEach(
+                [&](FCk_Entity, const FFragment_PathNetworkFollower_Requests&)
+                { ++PendingFollowers; });
+
+                if (PendingFollowers > _BudgetRemainingThisTick * ck_pathnetwork_processor::RouteBacklogFramesBeforeCountOnly)
+                { _TimeBudgetSeconds = 0.0; }
+            }
         }
 
         TProcessor::DoTick(InDeltaT);
@@ -1009,9 +1054,11 @@ namespace ck
             algo::ForEachRequest(InSnapshot._Requests, ck::Visitor(
             [&](const auto& InRequest)
             {
-                if constexpr (NOT std::is_same_v<
+                constexpr auto IsRoutePlan = NOT std::is_same_v<
                     std::decay_t<decltype(InRequest)>,
-                    FCk_Request_PathNetworkFollower_UpdateTuning>)
+                    FCk_Request_PathNetworkFollower_UpdateTuning>;
+
+                if constexpr (IsRoutePlan)
                 {
                     if (_BudgetRemainingThisTick <= 0)
                     {
@@ -1029,7 +1076,18 @@ namespace ck
                 auto Result = ECk_Request_OperationResult::Failed;
                 const auto Guard = MakeCompletionGuard(InRequest, InHandle, Result);
 
+                [[maybe_unused]] const auto StartSeconds = FPlatformTime::Seconds();
+
                 DoHandleRequest(InHandle, InParams, InCorridor, InRequest, Result);
+
+                // Checked after the plan, never before it, so a frame always serves at least one.
+                if constexpr (IsRoutePlan)
+                {
+                    _TimeSpentSeconds += FPlatformTime::Seconds() - StartSeconds;
+
+                    if (_TimeBudgetSeconds > 0.0 && _TimeSpentSeconds >= _TimeBudgetSeconds)
+                    { _BudgetRemainingThisTick = 0; }
+                }
             }), policy::DontResetContainer{});
         });
     }

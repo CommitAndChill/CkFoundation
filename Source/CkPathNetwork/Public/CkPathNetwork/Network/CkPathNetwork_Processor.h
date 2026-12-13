@@ -101,6 +101,7 @@ namespace ck
     // validation/reprice loop -> corridor compile (side-keeping offsets) -> signals. The budget
     // (_MaxRouteQueriesPerFrame) spans the whole FRAME, main pass and pump passes together; a
     // follower left out of budget keeps its pending requests untouched until the next frame.
+    // An optional time budget (_MaxRouteQueryMillisecondsPerFrame) ends the frame's allowance early.
     class CKPATHNETWORK_API FProcessor_PathNetworkFollower_HandleRequests : public ck_exp::TProcessor<
         FProcessor_PathNetworkFollower_HandleRequests,
         FCk_Handle_PathNetworkFollower,
@@ -146,6 +147,10 @@ namespace ck
     private:
         mutable int32 _BudgetRemainingThisTick = 0;
         mutable uint64 _BudgetFrame = 0;
+
+        // Zero means the frame has no time limit.
+        mutable double _TimeBudgetSeconds = 0.0;
+        mutable double _TimeSpentSeconds = 0.0;
     };
 
     // --------------------------------------------------------------------------------------------------------------------
