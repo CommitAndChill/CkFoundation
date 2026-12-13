@@ -58,7 +58,12 @@ namespace ck
 
         auto ResolvedOffset = FVector::ZeroVector;
 
-        DoConstrain(InDeltaT, InHandle, InTransform, InTunables, InPending, InGrounding, InPathFollow,
+        // DoTick resolves the world once per tick; a caller that drives ForEachEntity directly resolves it here.
+        const auto World = _World.IsValid()
+            ? _World
+            : TWeakObjectPtr<UWorld>{UCk_Utils_EntityLifetime_UE::Get_WorldForEntity(InHandle)};
+
+        DoConstrain(World, InDeltaT, InHandle, InTransform, InTunables, InPending, InGrounding, InPathFollow,
             ResolvedOffset);
 
         DoRecord_ContainmentEscape(
@@ -75,6 +80,7 @@ namespace ck
     {
         _ActiveProviderTable = nullptr;
         _ShadowProviderTable = nullptr;
+        _World = UCk_Utils_EntityLifetime_UE::Get_WorldForEntity(this->_TransientEntity);
 
         DoRefresh_ShadowPairing();
 
@@ -88,7 +94,7 @@ namespace ck
         DoRefresh_ShadowPairing()
         -> void
     {
-        auto* World = UCk_Utils_EntityLifetime_UE::Get_WorldForEntity(this->_TransientEntity);
+        auto* World = _World.Get();
 
         if (ck::Is_NOT_Valid(World))
         { return; }
@@ -124,6 +130,7 @@ namespace ck
     auto
         FProcessor_CrowdAgent_ConstrainToNavmesh::
         DoConstrain(
+            const TWeakObjectPtr<UWorld>& InWorld,
             TimeType InDeltaT,
             HandleType InHandle,
             const FFragment_Transform& InTransform,
@@ -215,7 +222,7 @@ namespace ck
                 InHandle, InTransform.Get_Transform().GetLocation());
         }
 
-        const auto World = UCk_Utils_EntityLifetime_UE::Get_WorldForEntity(InHandle);
+        const auto World = InWorld.Get();
         if (ck::Is_NOT_Valid(World))
         {
             EnqueueOffset(Displacement);
@@ -381,8 +388,11 @@ namespace ck
         // is the authoritative surface height reached by that walk.
         const auto DesiredTarget = StartProjection.Get_Location() + FVector{Displacement.X, Displacement.Y, 0.0f};
 
+        // The start was projected just above on the same provider and filter; handing its surface ref on
+        // spares the walk a second projection of the same point.
         const auto SurfaceWalk = UCk_Utils_NavSurface_UE::Try_MoveAlongSurface(
-            World, FCk_NavSurface_MoveAlongSurfaceQuery{StartProjection.Get_Location(), DesiredTarget});
+            World, FCk_NavSurface_MoveAlongSurfaceQuery{StartProjection.Get_Location(), DesiredTarget}
+                .Set_StartSurfaceRef(StartProjection.Get_SurfaceRef()));
 
         if (SurfaceWalk.Get_Status() != ECk_NavSurface_QueryStatus::Success)
         {
@@ -441,7 +451,7 @@ namespace ck
         if (InHandle.Has<FTag_CrowdAgent_TraversingLink>())
         { return; }
 
-        const auto World = UCk_Utils_EntityLifetime_UE::Get_WorldForEntity(InHandle);
+        const auto World = _World.Get();
 
         if (ck::Is_NOT_Valid(World))
         { return; }

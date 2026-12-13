@@ -38,6 +38,23 @@ namespace ck
 {
     auto
         FProcessor_CrowdAgent_DrawSubFloorSpeed::
+        DoTick(
+            FCk_Time InDeltaT)
+        -> void
+    {
+        // The band is global and live. Gate before TProcessor::DoTick so the disabled default
+        // performs zero query visits.
+        if (ck_crowd_agent_draw_sub_floor_speed::CVarSubFloorSpeedCm.GetValueOnGameThread() <= 0.0f)
+        {
+            _LastVisitedCount = 0;
+            return;
+        }
+
+        TProcessor::DoTick(InDeltaT);
+    }
+
+    auto
+        FProcessor_CrowdAgent_DrawSubFloorSpeed::
         ForEachEntity(
             TimeType InDeltaT,
             HandleType InHandle,
