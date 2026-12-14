@@ -6,6 +6,7 @@
 #include "CkCore/Validation/CkIsValid.h"
 #include "CkEcs/EntityLifetime/CkEntityLifetime_Utils.h"
 #include "CkEcs/Scheduler/CkProcessorRegistration.h"
+#include "CkEcs/Tag/CkTag_HydrationQuarantine.h"
 #include "GameFramework/Actor.h"
 
 CK_REGISTER_PROCESSOR(ck::FProcessor_Usf_OutlineResolved_Clear);
@@ -16,6 +17,12 @@ CK_REGISTER_PROCESSOR(ck::FProcessor_Usf_OutlineActor_EndPlay);
 
 namespace ck_usf_outline_processor
 {
+    auto Get_ResolveEpoch(const FCk_Handle& InHandle) -> uint32
+    {
+        const auto* Epoch = InHandle.Get_RegistryView().TryGetContext<ck::FCtx_Usf_OutlineResolveEpoch>();
+        return Epoch != nullptr ? Epoch->_Value : 0;
+    }
+
     auto CandidateWins(const ck::FFragment_Usf_OutlineResolved& InCurrent,
                        const FCk_Usf_OutlineRuntimeDefinition& InDefinition,
                        const ck::FUsf_OutlineClaim& InClaim,
@@ -32,23 +39,28 @@ namespace ck_usf_outline_processor
 
     auto ApplyCandidate(FCk_Handle& InTarget, const ck::FUsf_OutlineClaim& InClaim,
                         const FCk_Usf_OutlineRuntimeDefinition& InDefinition,
-                        int32 InOwnershipDistance) -> void
+                        int32 InOwnershipDistance, uint32 InEpoch) -> void
     {
+        // A winner from an earlier pass is a leftover, not a competitor: this pass overwrites it in place, exactly as
+        // it would have written a fresh fragment after the old Clear removed it.
         if (InTarget.Has<ck::FFragment_Usf_OutlineResolved>())
         {
             const auto& Current = InTarget.Get<ck::FFragment_Usf_OutlineResolved>();
-            if (NOT CandidateWins(Current, InDefinition, InClaim, InOwnershipDistance))
+            if (Current.Get_ResolveEpoch() == InEpoch &&
+                NOT CandidateWins(Current, InDefinition, InClaim, InOwnershipDistance))
             { return; }
         }
 
-        InTarget.AddOrGet<ck::FFragment_Usf_OutlineResolved>() = ck::FFragment_Usf_OutlineResolved{
+        auto& Resolved = InTarget.AddOrGet<ck::FFragment_Usf_OutlineResolved>();
+        Resolved = ck::FFragment_Usf_OutlineResolved{
             InClaim.Source, InClaim.OutlineTag, InDefinition.LayerTag, InDefinition.Preset,
             InDefinition.LayerIndex, InOwnershipDistance};
+        Resolved.Set_ResolveEpoch(InEpoch);
     }
 
     auto ApplyClaimToLiveSubtree(FCk_Handle& InTarget, const ck::FUsf_OutlineClaim& InClaim,
                                  const FCk_Usf_OutlineRuntimeDefinition& InDefinition,
-                                 int32 InOwnershipDistance, TSet<FCk_Handle>& InVisited) -> void
+                                 int32 InOwnershipDistance, uint32 InEpoch, TSet<FCk_Handle>& InVisited) -> void
     {
         const auto WasAlreadyVisited = InVisited.Contains(InTarget);
         CK_ENSURE_IF_NOT(NOT WasAlreadyVisited,
@@ -56,12 +68,12 @@ namespace ck_usf_outline_processor
         if (WasAlreadyVisited) { return; }
         InVisited.Add(InTarget);
 
-        ApplyCandidate(InTarget, InClaim, InDefinition, InOwnershipDistance);
+        ApplyCandidate(InTarget, InClaim, InDefinition, InOwnershipDistance, InEpoch);
         for (auto Dependent : UCk_Utils_EntityLifetime_UE::Get_LifetimeDependents(InTarget))
         {
             if (ck::Is_NOT_Valid(Dependent)) { continue; }
             ApplyClaimToLiveSubtree(
-                Dependent, InClaim, InDefinition, InOwnershipDistance + 1, InVisited);
+                Dependent, InClaim, InDefinition, InOwnershipDistance + 1, InEpoch, InVisited);
         }
     }
 
@@ -80,6 +92,20 @@ namespace ck_usf_outline_processor
 
 namespace ck
 {
+    auto FProcessor_Usf_OutlineResolved_Clear::DoTick(TimeType InDeltaT) -> void
+    {
+        auto Registry = _TransientEntity.Get_RegistryView();
+        auto* Epoch = Registry.TryGetContext<FCtx_Usf_OutlineResolveEpoch>();
+        if (Epoch == nullptr)
+        { Epoch = &Registry.SetContext<FCtx_Usf_OutlineResolveEpoch>(); }
+
+        ++Epoch->_Value;
+        if (Epoch->_Value == 0)
+        { ++Epoch->_Value; }
+
+        _LastVisitedCount = 0;
+    }
+
     auto FProcessor_Usf_OutlineResolved_Clear::ForEachEntity(
         TimeType InDeltaT, HandleType InHandle, const FFragment_Usf_OutlineResolved& InResolved) -> void
     { InHandle.Remove<FFragment_Usf_OutlineResolved>(); }
@@ -127,19 +153,44 @@ namespace ck
             return;
         }
 
+        const auto Epoch = ck_usf_outline_processor::Get_ResolveEpoch(InHandle);
         for (const auto& Claim : InClaims._Claims)
         {
             const auto* Definition = RuntimeConfig.TryGet(Claim.OutlineTag);
             check(Definition != nullptr);
 
             if (Claim.Scope == ECk_Usf_OutlineScope::EntityOnly)
-            { ck_usf_outline_processor::ApplyCandidate(InHandle, Claim, *Definition, 0); }
+            { ck_usf_outline_processor::ApplyCandidate(InHandle, Claim, *Definition, 0, Epoch); }
             else
             {
                 auto Visited = TSet<FCk_Handle>{};
                 ck_usf_outline_processor::ApplyClaimToLiveSubtree(
-                    InHandle, Claim, *Definition, 0, Visited);
+                    InHandle, Claim, *Definition, 0, Epoch, Visited);
             }
+        }
+    }
+
+    auto FProcessor_Usf_OutlineClaims_Resolve::DoTick(TimeType InDeltaT) -> void
+    {
+        TProcessor::DoTick(InDeltaT);
+
+        const auto Epoch = ck_usf_outline_processor::Get_ResolveEpoch(_TransientEntity);
+
+        // The same entity set the old Clear pass removed from: CK_IGNORE_PENDING_KILL, and not an entity a load
+        // still holds.
+        auto Stale = TArray<EntityType>{};
+        _TransientEntity.View<FFragment_Usf_OutlineResolved, TExclude<FTag_Hydration_Quarantine>,
+            CK_IGNORE_PENDING_KILL>().ForEach(
+        [&](EntityType InEntity, const FFragment_Usf_OutlineResolved& InResolved)
+        {
+            if (InResolved.Get_ResolveEpoch() != Epoch)
+            { Stale.Emplace(InEntity); }
+        });
+
+        for (const auto& StaleEntity : Stale)
+        {
+            auto Handle = MakeHandle(StaleEntity, _TransientEntity);
+            Handle.Remove<FFragment_Usf_OutlineResolved>();
         }
     }
 
