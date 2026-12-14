@@ -129,6 +129,19 @@ public:
 	static TSubclassOf<UCk_GoapAction_EntityScript>
 	Get_FirstPlanClass(const FCk_Handle_Goap_Planner& InPlanner);
 
+	// The class at the head of the plan, descending through promoted sub-Planners: while the head
+	// Action is itself a Planner, its own head is read instead, at most InMaxDescent levels down.
+	// A sub-Planner with no planned head answers with the composite's own class. A disabled
+	// InPlanner answers with no class; sub-Planner toggles are not consulted. Reads the live plan
+	// on every call, so it is exactly as fresh as Get_FirstPlanClass. One call for a per-frame path
+	// that would otherwise read the toggle, the head class and each sub-Planner separately.
+	UFUNCTION(BlueprintCallable, Category = "Ck|Utils|Goap|Planner",
+		DisplayName = "[Ck][Goap|Planner] Get Active Leaf Class")
+	static TSubclassOf<UCk_GoapAction_EntityScript>
+	Get_ActiveLeafClass(
+		const FCk_Handle_Goap_Planner& InPlanner,
+		int32 InMaxDescent = 1);
+
 	UFUNCTION(BlueprintCallable, Category = "Ck|Utils|Goap|Planner",
 		DisplayName = "[Ck][Goap|Planner] Get Plan Cost")
 	static float

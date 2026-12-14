@@ -459,6 +459,47 @@ auto
 
 auto
 	UCk_Utils_Goap_Planner_UE::
+	Get_ActiveLeafClass(
+		const FCk_Handle_Goap_Planner& InPlanner,
+		int32 InMaxDescent)
+	-> TSubclassOf<UCk_GoapAction_EntityScript>
+{
+	if (ck::Is_NOT_Valid(InPlanner))
+	{ return {}; }
+
+	if (InPlanner.Get<ck::FFragment_Goap_Planner>().Get_EnableToggle() == ECk_EnableDisable::Disable)
+	{ return {}; }
+
+	auto Leaf = TSubclassOf<UCk_GoapAction_EntityScript>{};
+	const auto* PlanState = &InPlanner.Get<ck::FFragment_Goap_Planner_PlanState>();
+
+	for (auto Depth = 0; Depth <= InMaxDescent; ++Depth)
+	{
+		const auto* Head = PlanState->Get_Plan().FindByPredicate([](const FCk_Handle_Goap_Action& InAction)
+		{
+			return ck::IsValid(InAction);
+		});
+
+		if (Head == nullptr)
+		{ return Leaf; }
+
+		const auto HeadClass = Head->Get<ck::FFragment_Goap_Action_Params>().Get_ActionClass();
+		if (ck::Is_NOT_Valid(HeadClass))
+		{ return Leaf; }
+
+		Leaf = HeadClass;
+
+		if (NOT Head->Has<ck::FFragment_Goap_Planner_PlanState>())
+		{ return Leaf; }
+
+		PlanState = &Head->Get<ck::FFragment_Goap_Planner_PlanState>();
+	}
+
+	return Leaf;
+}
+
+auto
+	UCk_Utils_Goap_Planner_UE::
 	Get_PlanCost(const FCk_Handle_Goap_Planner& InPlanner) -> float
 {
 	CK_ENSURE_IF_NOT(ck::IsValid(InPlanner),
