@@ -66,6 +66,10 @@ namespace ck
         TArray<uint32> _ViewIncludeHashes;
         TArray<FName> _ViewIncludeNames;
         mutable uint64 _LastSeenIncludeVersionSum = kDirtyVersion_ForceEvaluate;
+        // The include counters' storage, resolved once per registry (see registry_table::Get_DirtyMarkerVersionCell)
+        // so the per-frame check reads them directly instead of looking each one up.
+        mutable TArray<const uint64*> _ViewIncludeVersionCells;
+        mutable FCk_RegistryHandle _ViewIncludeVersionCellsOwner;
         mutable bool _LastKnownViewProvablyEmpty = false;
 
         TOptional<concepts::FTickableType> _Instance;

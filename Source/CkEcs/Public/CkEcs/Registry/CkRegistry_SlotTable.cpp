@@ -33,7 +33,9 @@ namespace ck::registry_table
 #endif
         // Unlike the flag above, kept in all configs — the scheduler's pump pass gates
         // non-debug behaviour on it.
-        TMap<uint32, uint64>  DirtyMarkerVersions;
+        // Each counter lives in its own allocation so a pointer to it stays valid while the map grows; it is
+        // freed only by the Reset that Allocate/Free perform, and both advance the slot's Generation.
+        TMap<uint32, TUniquePtr<uint64>>  DirtyMarkerVersions;
     };
 
     // Wrap is defined by going through unsigned; 0 stays reserved as the never-allocated sentinel.
@@ -478,7 +480,10 @@ namespace ck::registry_table
     {
         if (auto* Slot = Get_LiveSlot(InHandle))
         {
-            ++Slot->DirtyMarkerVersions.FindOrAdd(InFragmentTypeHash);
+            auto& Cell = Slot->DirtyMarkerVersions.FindOrAdd(InFragmentTypeHash);
+            if (NOT Cell.IsValid())
+            { Cell = MakeUnique<uint64>(0); }
+            ++*Cell;
         }
     }
 
@@ -487,8 +492,21 @@ namespace ck::registry_table
         if (auto* Slot = Get_LiveSlot(InHandle))
         {
             const auto* Found = Slot->DirtyMarkerVersions.Find(InFragmentTypeHash);
-            return Found != nullptr ? *Found : uint64{0};
+            return Found != nullptr && Found->IsValid() ? **Found : uint64{0};
         }
         return uint64{0};
+    }
+
+    auto Get_DirtyMarkerVersionCell(FCk_RegistryHandle InHandle, uint32 InFragmentTypeHash) -> const uint64*
+    {
+        auto* Slot = Get_LiveSlot(InHandle);
+        if (Slot == nullptr)
+        { return nullptr; }
+
+        // A counter never bumped reads 0 either way, so creating its cell here changes no reader.
+        auto& Cell = Slot->DirtyMarkerVersions.FindOrAdd(InFragmentTypeHash);
+        if (NOT Cell.IsValid())
+        { Cell = MakeUnique<uint64>(0); }
+        return Cell.Get();
     }
 }

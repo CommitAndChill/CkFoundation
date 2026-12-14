@@ -69,6 +69,10 @@ namespace ck::registry_table
     // stays trivially copyable. A (handle, hash) never mutated reads 0, as do unset/stale handles.
     CKECS_API auto BumpDirtyMarkerVersion(FCk_RegistryHandle InHandle, uint32 InFragmentTypeHash) -> void;
     CKECS_API auto Get_DirtyMarkerVersion(FCk_RegistryHandle InHandle, uint32 InFragmentTypeHash) -> uint64;
+    // The counter's storage, for a hot reader that re-reads it every frame. Valid while InHandle (slot AND
+    // generation) is live: cache it keyed by the handle and re-resolve when the handle differs. Game thread
+    // only (it may create the counter). Null for an unset/stale handle.
+    CKECS_API auto Get_DirtyMarkerVersionCell(FCk_RegistryHandle InHandle, uint32 InFragmentTypeHash) -> const uint64*;
 
     // Idempotent. Afterwards Free/Resolve/TryResolve are silent no-ops and Allocate refuses.
     // Called from FCkEcsModule::ShutdownModule.
