@@ -18,6 +18,15 @@ auto
 
 auto
     FCk_Registry::
+    Get_DirtyMarkerVersionCell(
+        uint32 InFragmentTypeHash) const
+    -> const uint64*
+{
+    return ck::registry_table::Get_DirtyMarkerVersionCell(_RegistryHandle, InFragmentTypeHash);
+}
+
+auto
+    FCk_Registry::
     BumpDirtyMarkerVersion(
         uint32 InFragmentTypeHash)
     -> void

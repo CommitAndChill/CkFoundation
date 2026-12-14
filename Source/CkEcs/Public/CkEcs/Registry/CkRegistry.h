@@ -283,6 +283,8 @@ public:
     // Per-fragment-type counter the scheduler's pump pass uses to short-circuit dirty-marker checks; every
     // Add/Replace/AddOrReplace/Remove/Try_Remove/Clear bumps it. Returns 0 for a never-mutated hash.
     auto Get_DirtyMarkerVersion(uint32 InFragmentTypeHash) const -> uint64;
+    // See registry_table::Get_DirtyMarkerVersionCell: valid while Get_RegistryHandle() is unchanged.
+    auto Get_DirtyMarkerVersionCell(uint32 InFragmentTypeHash) const -> const uint64*;
 
     // Runtime-hash counterpart for storages the typed mutation paths do not mediate (dynamic script-struct
     // fragments). The hash domain is the caller's — see UCk_Utils_DynamicFragment_UE::Get_DirtyMarkerHash.

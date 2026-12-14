@@ -304,10 +304,19 @@ auto
             {
                 SCOPE_CYCLE_COUNTER(STAT_Scheduler_EmptyViewCheck);
 
-                auto IncludeVersionSum = uint64{0};
-                for (const auto IncludeHash : Node._ViewIncludeHashes)
+                if (Node._ViewIncludeVersionCellsOwner != InRegistry.Get_RegistryHandle())
                 {
-                    IncludeVersionSum += InRegistry.Get_DirtyMarkerVersion(IncludeHash);
+                    Node._ViewIncludeVersionCellsOwner = InRegistry.Get_RegistryHandle();
+                    Node._ViewIncludeVersionCells.Reset(Node._ViewIncludeHashes.Num());
+                    for (const auto IncludeHash : Node._ViewIncludeHashes)
+                    { Node._ViewIncludeVersionCells.Add(InRegistry.Get_DirtyMarkerVersionCell(IncludeHash)); }
+                }
+
+                auto IncludeVersionSum = uint64{0};
+                for (const auto* Cell : Node._ViewIncludeVersionCells)
+                {
+                    if (Cell != nullptr)
+                    { IncludeVersionSum += *Cell; }
                 }
 
                 if (IncludeVersionSum != Node._LastSeenIncludeVersionSum)
