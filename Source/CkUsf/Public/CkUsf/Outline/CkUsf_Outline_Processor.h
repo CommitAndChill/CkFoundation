@@ -8,6 +8,13 @@
 
 namespace ck
 {
+    // Registry ctx: the id of the current outline resolve pass. Absent until the first Clear pass; a Resolve that
+    // runs without one (a direct ForEachEntity call) reads 0.
+    struct FCtx_Usf_OutlineResolveEpoch
+    {
+        uint32 _Value = 0;
+    };
+
     class CKUSF_API FProcessor_Usf_OutlineResolved_Clear : public TProcessor<
         FProcessor_Usf_OutlineResolved_Clear,
         TReadOnly<FFragment_Usf_OutlineResolved>,
@@ -17,6 +24,11 @@ namespace ck
         using Group = FGroup_Gameplay_Rendering;
         static constexpr auto NetModeRequirement = ECk_ProcessorNetModeRequirement::CosmeticOnly;
         using TProcessor::TProcessor;
+
+        // Opens a resolve pass: bumps the registry's resolve epoch instead of removing every published outline. A
+        // winner the Resolve pass re-publishes is written in place, and the Resolve pass removes what it did not
+        // reach, so an outline that is still claimed is not removed and re-added every frame.
+        auto DoTick(TimeType InDeltaT) -> void;
 
         static auto ForEachEntity(TimeType InDeltaT, HandleType InHandle,
                                   const FFragment_Usf_OutlineResolved& InResolved) -> void;
@@ -32,6 +44,10 @@ namespace ck
         using RunAfter = TDepList<FProcessor_Usf_OutlineResolved_Clear>;
         static constexpr auto NetModeRequirement = ECk_ProcessorNetModeRequirement::CosmeticOnly;
         using TProcessor::TProcessor;
+
+        // Resolves every claim, then removes each published outline this pass did not write (its claim is gone),
+        // before any consumer that runs after this processor reads FFragment_Usf_OutlineResolved.
+        auto DoTick(TimeType InDeltaT) -> void;
 
         static auto ForEachEntity(TimeType InDeltaT, HandleType InHandle,
                                   FFragment_Usf_OutlineClaims& InClaims) -> void;

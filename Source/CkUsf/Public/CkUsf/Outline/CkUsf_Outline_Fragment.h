@@ -36,6 +36,9 @@ namespace ck
         TWeakObjectPtr<UCkUsf_OutlinePreset> _Preset;
         int32 _LayerIndex = INDEX_NONE;
         int32 _OwnershipDistance = MAX_int32;
+        // The resolve pass that last wrote this winner (FCtx_Usf_OutlineResolveEpoch). Not part of the published
+        // outline: it only tells a pass whether the value is its own or a previous pass's leftover.
+        uint32 _ResolveEpoch = 0;
 
     public:
         CK_PROPERTY_GET(_Source);
@@ -44,6 +47,8 @@ namespace ck
         CK_PROPERTY_GET(_Preset);
         CK_PROPERTY_GET(_LayerIndex);
         CK_PROPERTY_GET(_OwnershipDistance);
+        CK_PROPERTY_GET(_ResolveEpoch);
+        auto Set_ResolveEpoch(uint32 InEpoch) -> void { _ResolveEpoch = InEpoch; }
 
         CK_DEFINE_CONSTRUCTORS(
             FFragment_Usf_OutlineResolved,
