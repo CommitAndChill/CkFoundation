@@ -20,6 +20,51 @@
 
 namespace ck_dynamic_script_query_processor
 {
+    // The pools of every tag that keeps an entity out of a batch, looked up once per join. Reading them directly
+    // answers the same question as the per-entity Has_Any calls, without building a handle and re-resolving the
+    // registry and each pool for every entity. Valid only while nothing mutates the registry, i.e. for one join.
+    struct FIneligiblePools
+    {
+        template <typename... T_Tags>
+        static auto
+            Make(
+                const entt::registry& InRegistry)
+            -> FIneligiblePools
+        {
+            auto Pools = FIneligiblePools{};
+            (Pools.DoAddIfPopulated(InRegistry.storage<T_Tags>()), ...);
+            return Pools;
+        }
+
+        auto
+            Contains(
+                entt::entity InEntity) const
+            -> bool
+        {
+            for (const auto* Pool : _Pools)
+            {
+                if (Pool->contains(InEntity))
+                { return true; }
+            }
+            return false;
+        }
+
+    private:
+        auto
+            DoAddIfPopulated(
+                const entt::sparse_set* InPool)
+            -> void
+        {
+            if (InPool != nullptr && NOT InPool->empty())
+            { _Pools.Add(InPool); }
+        }
+
+    private:
+        TArray<const entt::sparse_set*, TInlineAllocator<6>> _Pools;
+    };
+
+#if WITH_DEV_AUTOMATION_TESTS
+    // Baseline for Run_JoinBenchmarkForTests, which checks FIneligiblePools against it.
     auto
         PassesDestroyFilter(
             const FCk_Handle& InHandle,
@@ -49,6 +94,7 @@ namespace ck_dynamic_script_query_processor
             }
         }
     }
+#endif
 }
 
 // --------------------------------------------------------------------------------------------------------------------
@@ -339,6 +385,11 @@ namespace ck
         if (DriveStorage == nullptr)
         { return false; }   // no non-exclude slots -> nothing to iterate
 
+        const auto IneligiblePools = ck_dynamic_script_query_processor::FIneligiblePools::Make<
+            ck::FTag_DestroyEntity_Initiate, ck::FTag_DestroyEntity_EndPlay, ck::FTag_DestroyEntity_Teardown,
+            ck::FTag_DestroyEntity_Await, ck::FTag_DestroyEntity_Finalize,
+            ck::FTag_Hydration_Quarantine>(*RegistryView.Resolve());
+
         const auto& DriveStorageAsSet = static_cast<const entt::sparse_set&>(*DriveStorage);
         const auto PhysicalDriveCount = static_cast<int32>(DriveStorage->size());
         if (NOT _UseStructuralCache)
@@ -363,9 +414,7 @@ namespace ck
                 { continue; }
 
                 ++StructuralMatches;
-                auto EntityHandle = AnyHandle.Get_ValidHandle(Entity);
-                if (NOT ck_dynamic_script_query_processor::PassesDestroyFilter(EntityHandle, ECk_DestroyFilter::IgnorePendingKill) ||
-                    EntityHandle.Has<ck::FTag_Hydration_Quarantine>())
+                if (IneligiblePools.Contains(Entity))
                 { continue; }
 
                 _BatchState._Entities.Add(Entity);
@@ -392,16 +441,12 @@ namespace ck
         for (const auto Entity : _StructuralCandidates)
         {
             // Destroy has no per-dynamic-pool version, and entity IDs can later be recycled. Validate the full
-            // entt generation before constructing a handle or touching any storage.
+            // entt generation before touching any storage.
             if (NOT RegistryView.IsValid(Entity))
             { continue; }
 
-            auto EntityHandle = AnyHandle.Get_ValidHandle(Entity);
-            if (NOT ck_dynamic_script_query_processor::PassesDestroyFilter(EntityHandle, ECk_DestroyFilter::IgnorePendingKill))
-            { continue; }
-
-            // This remains an every-dispatch gate: leaving hydration quarantine changes no named dynamic pool.
-            if (EntityHandle.Has<ck::FTag_Hydration_Quarantine>())
+            // An every-dispatch gate: entering destruction or leaving hydration quarantine changes no named dynamic pool.
+            if (IneligiblePools.Contains(Entity))
             { continue; }
 
             _BatchState._Entities.Add(Entity);
