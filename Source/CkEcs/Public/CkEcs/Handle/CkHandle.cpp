@@ -14,6 +14,7 @@
 #include <Iris/Serialization/ObjectNetSerializer.h>
 #include <Iris/Core/NetObjectReference.h>
 #include <Iris/ReplicationState/PropertyNetSerializerInfoRegistry.h>
+#include <Iris/Serialization/NetReferenceCollector.h>
 
 // --------------------------------------------------------------------------------------------------------------------
 
@@ -629,6 +630,8 @@ namespace UE::Net
         static constexpr bool bHasDynamicState = true;
         // ReSharper disable once CppInconsistentNaming
         static constexpr bool bUseSerializerIsEqual = true;
+        // ReSharper disable once CppInconsistentNaming
+        static constexpr bool bHasCustomNetReference = true;
 
         static const ConfigType DefaultConfig;
 
@@ -681,6 +684,11 @@ namespace UE::Net
         Validate(
             FNetSerializationContext&,
             const FNetValidateArgs& Args) -> bool;
+
+        static auto
+        CollectNetReferences(
+            FNetSerializationContext&,
+            const FNetCollectReferencesArgs& Args) -> void;
 
         inline static auto _WeakObjectNetSerializer = &UE_NET_GET_SERIALIZER(FWeakObjectNetSerializer);
 
@@ -825,7 +833,8 @@ namespace UE::Net
         -> void
     {
         // A reused InstancedStruct retains its previous handle. Only an explicit null
-        // reference clears it; unresolved non-null drivers keep the existing pending behavior.
+        // reference clears it. An unresolved reference leaves it alone: CollectNetReferences reports
+        // the reference, so Iris dequantizes this member again once its object exists here.
         const auto NullReference = QuantizedType{};
         auto NullReferenceArgs = FNetIsEqualArgs{};
         NullReferenceArgs.NetSerializerConfig = _WeakObjectNetSerializer->DefaultConfig;
@@ -854,7 +863,9 @@ namespace UE::Net
         if (ck::Is_NOT_Valid(ThisReplicatedObject))
         { return; }
 
-        if (NOT ThisReplicatedObject->Get_IsLinked())
+        CK_ENSURE_IF_NOT(ThisReplicatedObject->Get_IsLinked(),
+            TEXT("ReplicatedObject [{}] resolved before it was linked to its Entity. The Handle that references it keeps its previous value and nothing re-applies it"),
+            ThisReplicatedObject)
         { return; }
 
         auto AssociatedEntity = ThisReplicatedObject->Get_AssociatedEntity();
@@ -896,5 +907,18 @@ namespace UE::Net
     {
         const SourceType& Source = *reinterpret_cast<const SourceType*>(Args.Source);
         return Source.IsValid(ck::IsValid_Policy_IncludePendingKill{});
+    }
+
+    auto
+        FCk_HandleNetSerializer::
+        CollectNetReferences(
+            FNetSerializationContext&,
+            const FNetCollectReferencesArgs& Args)
+        -> void
+    {
+        const auto& Reference = *reinterpret_cast<const FQuantizedObjectReference*>(Args.Source);
+        auto& Collector = *reinterpret_cast<FNetReferenceCollector*>(Args.Collector);
+
+        Collector.Add(FNetReferenceInfo{FNetReferenceInfo::EResolveType::ResolveOnClient}, Reference, Args.ChangeMaskInfo);
     }
 }
