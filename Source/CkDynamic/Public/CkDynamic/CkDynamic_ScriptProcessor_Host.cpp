@@ -199,6 +199,44 @@ namespace ck
                 }
             }
 
+            // Main-pass empty-view skip, mirroring the C++ view metadata: a join with any empty required pool runs
+            // no batch, so the scheduler may skip the dispatch outright. Every dynamic add/remove bumps the slot's
+            // dirty-marker version, which is what re-evaluates the verdict.
+            if (NOT Query._NoEntities)
+            {
+                auto IncludeTypes = TArray<TWeakObjectPtr<const UScriptStruct>>{};
+                for (const auto& Slot : Query._Slots)
+                {
+                    if (Slot._Access == ECk_ScriptQueryAccess::Exclude)
+                    { continue; }
+
+                    const auto* Type = Slot._StructType.Get();
+                    IncludeTypes.Add(Type);
+                    Descriptor._ViewIncludeHashes.Add(UCk_Utils_DynamicFragment_UE::Get_DirtyMarkerHash(Type));
+                    Descriptor._ViewIncludeNames.Add(FName{*Type->GetPathName()});
+                }
+
+                if (NOT IncludeTypes.IsEmpty())
+                {
+                    Descriptor._IsViewProvablyEmpty =
+                        [IncludeTypes](const FCk_Registry& InRegistry) -> bool
+                        {
+                            const auto TransientHandle = UCk_Utils_EntityLifetime_UE::Get_TransientEntity(InRegistry);
+                            for (const auto& WeakType : IncludeTypes)
+                            {
+                                const auto* Type = WeakType.Get();
+                                if (Type == nullptr)
+                                { return false; }
+
+                                if (NOT UCk_Utils_DynamicFragment_UE::Has_AnyLiveEntityWith_Fragment(TransientHandle, Type))
+                                { return true; }
+                            }
+                            return false;
+                        };
+                    Descriptor._CanSkipWhenViewEmpty = true;
+                }
+            }
+
             return Descriptor;
         }
 

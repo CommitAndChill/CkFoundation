@@ -112,5 +112,8 @@ namespace ck
 
         // Covers the native join AND the ForEachBatch VM call; without it the cost hides in Dispatch self-time.
         TStatId                                        _TickStatId;
+
+        // The instance class path, resolved once: re-validation names it every tick, and GetPathName allocates.
+        FString                                        _QueryContext;
     };
 }

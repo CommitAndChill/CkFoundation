@@ -98,7 +98,8 @@ namespace ck
             InDevClass)
         { _Disabled = true; return; }
 
-        const auto QueryContext = InDevClass->GetPathName();
+        _QueryContext = _Instance->GetClass()->GetPathName();
+        const auto& QueryContext = _QueryContext;
         if (NOT ck::dynamic::Validate_ScriptQuerySlots(_Query, *QueryContext))
         { _Disabled = true; return; }
 
@@ -291,7 +292,7 @@ namespace ck
         DoResolveAndJoin()
         -> bool
     {
-        const auto QueryContext = _Instance->GetClass()->GetPathName();
+        const auto& QueryContext = _QueryContext;
         if (NOT ck::dynamic::Validate_ScriptQuerySlots(_Query, *QueryContext))
         {
             _Disabled = true;

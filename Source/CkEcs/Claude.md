@@ -373,7 +373,7 @@ Use `FSharedFrameBudget` for multiple native consumers sharing a frame allowance
 
 The scheduler's main pass skips dispatching any eligible processor whose view is **provably empty** — some required fragment/tag type of its view has zero live entities — bypassing the Tick call, view construction, tombstone walk, and per-processor trace/stat overhead. Tracking mirrors the pump short-circuit: per-include-type mutation version counters + a per-node cached verdict; the tombstone-aware storage scan re-runs only on change. The check runs at the node's dispatch position, so an include added earlier in the same frame wakes the processor the same frame.
 
-Eligibility is automatic and conservative: only processors whose `DoTick` is the template-generated view iteration participate (detected at registration — a custom `DoTick` body may do non-view work a skip would drop). `TParallelProcessor`, composites, and script processors never qualify. Opt out per-processor:
+Eligibility is automatic and conservative: only processors whose `DoTick` is the template-generated view iteration participate (detected at registration — a custom `DoTick` body may do non-view work a skip would drop). `TParallelProcessor` and composites never qualify. Script query processors (`CkDynamic_ScriptProcessor_Host.cpp`) qualify unless they declare `NoEntities()`: their includes are the non-Exclude slots, keyed by `Get_DirtyMarkerHash` (every dynamic add/remove bumps it), and the verdict is "some non-Exclude pool has no live entity", the case in which the hosted join already ran no batch. In the late-game probe this took script dispatches from ~560 to ~130 a frame. Opt out per-processor:
 
 ```cpp
 static constexpr auto EmptyViewPolicy = ECk_ProcessorEmptyViewPolicy::AlwaysTick;
