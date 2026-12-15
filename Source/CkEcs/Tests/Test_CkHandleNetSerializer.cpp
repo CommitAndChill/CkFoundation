@@ -13,6 +13,7 @@
 #include "Iris/Serialization/NetBitStreamReader.h"
 #include "Iris/Serialization/NetBitStreamUtil.h"
 #include "Iris/Serialization/NetBitStreamWriter.h"
+#include "Iris/Serialization/NetReferenceCollector.h"
 #include "Iris/Serialization/NetSerializationContext.h"
 #include "Iris/Serialization/ObjectNetSerializer.h"
 #include "Iris/Serialization/QuantizedObjectReference.h"
@@ -129,6 +130,68 @@ auto
         Target.Get<FCk_Handle>() == PreviousHandle);
     TestTrue(TEXT("The preserved target remains valid"), ck::IsValid(Target.Get<FCk_Handle>()));
     TestFalse(TEXT("Pending dequantization reports no serialization error"), Context.HasError());
+    return true;
+}
+
+// --------------------------------------------------------------------------------------------------------------------
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FCkTest_HandleNetSerializer_ReportsItsReferenceToIris,
+    "Ck.Ecs.HandleNetSerializer.ReportsItsReferenceToIris",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+auto
+    FCkTest_HandleNetSerializer_ReportsItsReferenceToIris::RunTest(
+        const FString&)
+    -> bool
+{
+    using namespace UE::Net;
+
+    // Without the trait Iris never collects the reference, so a handle whose target arrives after it is never applied again.
+    const auto& HandleSerializer = UE_NET_GET_SERIALIZER(FCk_HandleNetSerializer);
+    TestTrue(TEXT("The handle serializer declares HasCustomNetReference"),
+        EnumHasAnyFlags(HandleSerializer.Traits, ENetSerializerTraits::HasCustomNetReference));
+
+    if (NOT TestNotNull(TEXT("The handle serializer implements CollectNetReferences"), HandleSerializer.CollectNetReferences))
+    { return true; }
+
+    uint32 Buffer[8]{};
+    auto Writer = FNetBitStreamWriter{};
+    Writer.InitBytes(Buffer, sizeof(Buffer));
+    Writer.WriteBool(true);
+    WritePackedUint64(&Writer, 2U);
+    Writer.CommitWrites();
+
+    auto Reader = FNetBitStreamReader{};
+    Reader.InitBits(Buffer, Writer.GetPosBits());
+    auto Context = FNetSerializationContext{&Reader};
+    const auto NetHandle = ReadNetRefHandle(Context);
+    TestTrue(TEXT("The reference is non-null"), NetHandle.IsValid());
+
+    auto Reference = FQuantizedObjectReference{};
+    Reference.NetReference = Private::FObjectReferenceCache::MakeNetObjectReference(NetHandle);
+
+    auto Collector = FNetReferenceCollector{};
+    auto CollectArgs = FNetCollectReferencesArgs{};
+    CollectArgs.NetSerializerConfig = HandleSerializer.DefaultConfig;
+    CollectArgs.Source = reinterpret_cast<NetSerializerValuePointer>(&Reference);
+    CollectArgs.Collector = reinterpret_cast<NetSerializerValuePointer>(&Collector);
+    HandleSerializer.CollectNetReferences(Context, CollectArgs);
+
+    const auto& Collected = Collector.GetCollectedReferences();
+    if (TestEqual(TEXT("A non-null reference is collected once"), Collected.Num(), 1))
+    {
+        TestTrue(TEXT("The collected reference is the quantized one"), Collected[0].Reference == Reference.NetReference);
+    }
+
+    auto NullReference = FQuantizedObjectReference{};
+    auto NullCollector = FNetReferenceCollector{};
+    CollectArgs.Source = reinterpret_cast<NetSerializerValuePointer>(&NullReference);
+    CollectArgs.Collector = reinterpret_cast<NetSerializerValuePointer>(&NullCollector);
+    HandleSerializer.CollectNetReferences(Context, CollectArgs);
+    TestEqual(TEXT("A null reference is not collected"), NullCollector.GetCollectedReferences().Num(), 0);
+
+    TestFalse(TEXT("Collecting reports no serialization error"), Context.HasErrorOrOverflow());
     return true;
 }
 
