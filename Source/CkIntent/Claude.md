@@ -753,6 +753,18 @@ re-activation: it moves which key the row watches and touches neither the phase 
 applies and for the same reason: a modal closing re-activates nothing, because a button that is merely still
 physically down is not a fresh input. Only a new visible press edge activates.
 
+**The one exception is opt-in, per swap: `FCk_Request_IntentMatcher_SwapSet::_AdoptHeldLevelButtons`.** With it
+on, the first scan after that swap also activates every level intent whose button has a key that is held now and
+deliverable to this layer, anchored to that key and stamped with the scanned row's frame. The held keys are read
+live through the current map, not from the row's `Held`: the row may predate the rederive that minted the set's
+button (a swap requested from the rederive's callback, with no sampler tick in between). It
+runs after the row's own pass, so a press edge on the same row activates normally and adoption skips the row it
+already made `Active`. It fires once and then the set is back under `RequireRePress`. It exists for a set that
+takes over a key the player pressed while an earlier owner still had it: a control scheme pushed in response to
+an input (engage a station, then hold its action key before the station's set lands). The cost is that a key held
+from before the handover is adopted too, whatever it was held for; a consumer that cannot accept that leaves the
+option off. A masked key is never adopted, because deliverability is the same live question the re-anchor asks.
+
 **A press and a release that collapse onto ONE row produce `Active` then `Idle` on the same frame** — activation
 is evaluated before release precisely so that a tap under a hitch is seen to have happened rather than never
 entered at all. Both are real signals with a real frame, and a consumer polling gameplay-side sees `Idle` while
@@ -1179,7 +1191,9 @@ check against whichever frame the renderer caught up to.
 36. **Don't expect a level intent to re-activate when a modal closes.** `RequireRePress` is the policy here for the
     same reason it is for episodes: a button that is merely still physically down is not a fresh input, and
     re-arming on a mask lifting would hand the player a hold they never re-asked for the moment a menu dismissed.
-    If a consumer needs the input back, the player presses again.
+    If a consumer needs the input back, the player presses again. The one sanctioned exception is a set that
+    takes over a held key at its own swap (`_AdoptHeldLevelButtons`, see *Level intents*); it never re-arms a
+    row after a mask lifts.
 37. **Don't put a level and an edge intent on one terminal at the same priority.** The bake's total-order rule
     rejects the whole set, and the fix is a priority edit rather than a redesign — the pair is a legal and useful
     shape, and one press answers both, with the completion frame and the activation frame naming the same frame.
