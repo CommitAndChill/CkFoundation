@@ -235,6 +235,13 @@ namespace ck
             const FCk_Intent_FrameRecord& InRow,
             int32 InOffset) -> void;
 
+        // The swap's opt-in exception to RequireRePress, run once after the first scan's row.
+        static auto
+        DoAdoptHeldLevelRows(
+            HandleType InMatcher,
+            FFragment_IntentMatcher& InMatcherComp,
+            const FIntentMatcher_ScanContext& InContext) -> void;
+
         static auto
         DoActivateLevelRow(
             HandleType InMatcher,

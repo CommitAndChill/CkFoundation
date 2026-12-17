@@ -303,6 +303,9 @@ namespace ck
         // cannot go stale under it.
         bool _SetHasLevelIntent = false;
 
+        // The swap's opt-in, consumed by the first scan and cleared there whatever it found.
+        bool _AdoptHeldLevelsOnFirstScan = false;
+
     public:
         CK_PROPERTY_GET(_ActiveSet);
         CK_PROPERTY_GET(_PhaseRows);
