@@ -995,7 +995,8 @@ For a poll, `Get_HasEntity` means linked and `Get_IsEntityReady` means Ready; a 
 anything a load freezes reads `Get_HasEntity`. `Promise_OnEntityLinked` (C++ only, framework-internal) fires at
 the link itself, before the script's `Construct`, for code that must stamp the entity before anything observes it.
 When the entity dies first, `ck::FProcessor_EntityBridge_Destroy` destroys its Actor, so a bridge never outlives
-its entity in normal play.
+its entity in normal play. Under the `Teardown` hold it leaves the Actor alone: the world disposes of its own
+Actors, and seamless travel carries some of them (GameState, PlayerControllers, PlayerStates) into the next world.
 
 **Replication.** An Actor entity replicates when its Actor replicates AND its script's `_Replication` is
 `Replicates`; the bridge makes that decision from the real Actor and writes the entity's net params itself. A

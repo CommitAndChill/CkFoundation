@@ -15,7 +15,9 @@ Jolt static world, and destroyed at the entity's EndPlay. Each hosted component 
 
 `Add(Owner, FCk_UnrealComponent_Spec)` only creates the component entity: it adds the Spec (aliased as
 `ck::FFragment_UnrealComponent_Params`), `ck::FFragment_UnrealComponent` (owner handle + a WEAK component
-pointer) and `FTag_UnrealComponent_NeedsSetup`, then connects the entity to the owner's record. The hosted
+pointer) and `FTag_UnrealComponent_NeedsSetup`, then connects the entity to the owner's record. A Spec
+archetype is pinned by `FFragment_UnrealComponent_ArchetypePin` until Setup has run: GC does not trace fragments,
+and a load holds Setup through its whole rebuild while the archetype is usually referenced by nothing else. The hosted
 `UActorComponent` does not exist yet.
 
 `FProcessor_UnrealComponent_Setup` creates it through `UCk_Utils_Object_UE::Request_CreateNewObject` with the
