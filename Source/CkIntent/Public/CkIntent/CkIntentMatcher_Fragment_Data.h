@@ -127,8 +127,16 @@ private:
               meta = (AllowPrivateAccess = true))
     FCk_Intent_CompiledSet _CompiledSet;
 
+    // Off by default, so RequireRePress holds. On: the first scan after this swap also activates each level intent
+    // whose button is already held and deliverable to this layer, on that row's frame. For a set that takes over
+    // a key the player pressed while an earlier owner still had it (a control scheme handed over mid-hold).
+    UPROPERTY(EditAnywhere, BlueprintReadWrite,
+              meta = (AllowPrivateAccess = true))
+    bool _AdoptHeldLevelButtons = false;
+
 public:
     CK_PROPERTY_GET(_CompiledSet);
+    CK_PROPERTY(_AdoptHeldLevelButtons);
 
 public:
     CK_DEFINE_CONSTRUCTORS(FCk_Request_IntentMatcher_SwapSet, _CompiledSet);

@@ -742,6 +742,7 @@ namespace ck
         {
             return ck_intent_matcher_processor::Get_IsLevelIntent(InIntent);
         });
+        InMatcherComp._AdoptHeldLevelsOnFirstScan = InRequest.Get_AdoptHeldLevelButtons() && InMatcherComp._SetHasLevelIntent;
 
         // Episodes are indices into the set that just went away, so they cannot survive it — and nothing is
         // reported for them: a swap is not an answer to the press that was waiting, it is the question being
@@ -838,6 +839,63 @@ namespace ck
         for (auto Offset = UnscannedRows - 1; Offset >= 0; --Offset)
         {
             DoProcessRow(InMatcher, InMatcherComp, Context, Offset);
+        }
+
+        if (InMatcherComp._AdoptHeldLevelsOnFirstScan)
+        {
+            InMatcherComp._AdoptHeldLevelsOnFirstScan = false;
+            DoAdoptHeldLevelRows(InMatcher, InMatcherComp, Context);
+        }
+    }
+
+    auto
+        FProcessor_IntentMatcher_Match::
+        DoAdoptHeldLevelRows(
+            HandleType InMatcher,
+            FFragment_IntentMatcher& InMatcherComp,
+            const FIntentMatcher_ScanContext& InContext)
+        -> void
+    {
+        const auto& Set = InMatcherComp._ActiveSet;
+        const auto Row = UCk_Utils_IntentSampler_UE::TryGet_FrameAtOffset(InContext.Get_Sampler(), 0);
+        const auto HeldKeys = UCk_Utils_IntentSampler_UE::Get_HeldKeys(InContext.Get_Sampler());
+
+        // Runs after the row's own pass, so a press edge on this row has already activated its rows normally and
+        // the already-active check below is what keeps it to one activation. Held keys are read live through the
+        // current map, not from the row: the row may predate the rederive that minted this set's button.
+        for (const auto& ResolutionRow : Set.Get_ResolutionTable())
+        {
+            const auto& Button = ResolutionRow.Get_TerminalButton();
+
+            const auto ButtonKeys = ck::IsValid(InContext.Get_ButtonMap())
+                ? UCk_Utils_InputButtonMap_UE::Get_KeysForButton(InContext.Get_ButtonMap(), Button)
+                : TArray<FKey>{};
+
+            const auto AnchorKey = ck_intent_matcher_processor::TryGet_AnchorableKey(InContext, HeldKeys, ButtonKeys);
+
+            if (NOT AnchorKey.IsValid())
+            { continue; }
+
+            for (const auto IntentIndex : ResolutionRow.Get_IntentIndices())
+            {
+                if (NOT InMatcherComp._PhaseRows.IsValidIndex(IntentIndex))
+                { continue; }
+
+                if (NOT ck_intent_matcher_processor::Get_IsLevelIntent(Set.Get_Intents()[IntentIndex]))
+                { continue; }
+
+                if (Get_IsLevelActive(InMatcherComp, IntentIndex))
+                { continue; }
+
+                intent::Verbose
+                (
+                    TEXT("IntentMatcher [{}] adopted held level intent [{}] on key [{}] at the first scan after its "
+                         "swap"),
+                    InMatcher, Set.Get_Intents()[IntentIndex].Get_Name(), AnchorKey.ToString()
+                );
+
+                DoActivateLevelRow(InMatcher, InMatcherComp, IntentIndex, Button, AnchorKey, Row.Get_FrameIndex());
+            }
         }
     }
 
