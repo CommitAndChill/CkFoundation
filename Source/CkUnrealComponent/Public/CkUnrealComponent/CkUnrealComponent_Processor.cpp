@@ -28,6 +28,7 @@
 #include "Components/SceneComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
+#include "Misc/ScopeExit.h"
 
 // --------------------------------------------------------------------------------------------------------------------
 
@@ -71,6 +72,7 @@ namespace ck
         -> void
     {
         InHandle.Remove<MarkedDirtyBy>();
+        ON_SCOPE_EXIT { InHandle.Try_Remove<FFragment_UnrealComponent_ArchetypePin>(); };
 
         const auto ComponentClass = InParams.Get_ComponentClass();
         CK_ENSURE_IF_NOT(ck::IsValid(ComponentClass),
