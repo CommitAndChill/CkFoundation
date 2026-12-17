@@ -91,6 +91,12 @@ auto
         InNewEntity.Add<ck::FFragment_UnrealComponent>(InOwnerEntity);
         InNewEntity.Add<ck::FTag_UnrealComponent_NeedsSetup>();
 
+        if (ck::IsValid(InParams.Get_ComponentArchetype()))
+        {
+            InNewEntity.Add<ck::FFragment_UnrealComponent_ArchetypePin>(
+                TStrongObjectPtr<UActorComponent>{InParams.Get_ComponentArchetype().Get()});
+        }
+
         const auto DebugName = InParams.Get_DebugName().IsNone()
             ? InParams.Get_ComponentClass()->GetName()
             : InParams.Get_DebugName().ToString();

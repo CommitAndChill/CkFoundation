@@ -11,6 +11,7 @@
 #include "Components/ActorComponent.h"
 #include "Math/Transform.h"
 #include "Misc/Optional.h"
+#include "UObject/StrongObjectPtr.h"
 
 // --------------------------------------------------------------------------------------------------------------------
 
@@ -29,6 +30,20 @@ namespace ck
     CK_DEFINE_ECS_TAG(FTag_UnrealComponent_NeedsSetup);
     CK_DEFINE_ECS_TAG(FTag_UnrealComponent_TickViaProcessor);
     CK_DEFINE_ECS_TAG(FTag_UnrealComponent_IsScene);
+
+    // Roots the Spec's archetype until Setup instantiates from it: GC does not trace fragments, and a
+    // load holds Setup for its whole rebuild while callers usually build the archetype on the spot.
+    struct CKUNREALCOMPONENT_API FFragment_UnrealComponent_ArchetypePin
+    {
+    public:
+        CK_GENERATED_BODY(FFragment_UnrealComponent_ArchetypePin);
+
+    private:
+        TStrongObjectPtr<UActorComponent> _Archetype;
+
+    public:
+        CK_DEFINE_CONSTRUCTORS(FFragment_UnrealComponent_ArchetypePin, _Archetype);
+    };
 
     // Opt-out for FProcessor_UnrealComponent_PushTransform: the USceneComponent's world transform
     // is left to whoever owns it instead (typically Unreal physics after SetSimulatePhysics +
