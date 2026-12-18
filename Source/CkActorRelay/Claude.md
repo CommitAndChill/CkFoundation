@@ -29,6 +29,17 @@ Audio/VFX modules acquire a relay channel on the owning actor; the cue system br
   for a dynamically spawned actor and fires "Could not find static actor" / "Failed to instantiate
   Handle" in `UObjectReplicationBridge`. A subsystem created mid-game (seamless travel) never receives
   `OnWorldBeginPlay`, so `Initialize` spawns immediately when the world has already begun play.
+- **A player's pool is keyed by its PlayerState and built by a reconcile, not only by events.** A player is
+  eligible once it has a PlayerState AND `HasClientLoadedCurrentWorld()`. Begin-play, `PostLoadMapWithWorld` and
+  PostLogin build pools promptly. A client carried through seamless travel gets a NEW controller and PlayerState
+  after begin-play, when its `ServerNotifyLoadedWorld` arrives, and no engine event announces that
+  (`HandleSeamlessTravelPlayer`; no PostLogin). `UCk_ActorRelay_Subsystem_UE` therefore runs a server-only
+  wall-clock reconcile (every 0.1 s) that builds the missing pools and prunes pools whose PlayerState is gone
+  (destroying their channels under `DestroyChannels`; `KeepAlive` keeps them for what they lifetime-own).
+  This is not polling for replication: it checks the server's own pools against the controllers in its world. A
+  travelling client reads not-loaded until its `ServerNotifyLoadedWorld`, the same criterion `PostSeamlessTravel`
+  uses to swap early, so its old controller never gets a pool. On a client, a pending `ForPlayer` acquire whose PlayerState dies stops listening and
+  logs the drop.
 - **Growth is capacity-driven and one-at-a-time.** `DoMaybeGrowPool` adds a channel only when every
   existing channel is both ECS-ready and at `Get_MaxEntitiesPerChannel()`, and the pool is under
   `Get_ChannelCount()`. Waiting on the not-yet-ready channel is deliberate: bursting several channels
