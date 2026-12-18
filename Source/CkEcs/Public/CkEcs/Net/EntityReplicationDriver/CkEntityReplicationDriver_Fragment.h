@@ -97,6 +97,7 @@ namespace ck
 
     class FProcessor_AbilityOwner_HandleRequests;
     class FProcessor_ReplicatedFragments_Dispatch;
+    class FProcessor_ReplicationDriver_ReportOwnerCommitWait;
 }
 
 // --------------------------------------------------------------------------------------------------------------------
@@ -160,6 +161,7 @@ public:
 public:
     friend class ck::FProcessor_AbilityOwner_HandleRequests;
     friend class ck::FProcessor_ReplicatedFragments_Dispatch;
+    friend class ck::FProcessor_ReplicationDriver_ReportOwnerCommitWait;
 
 public:
     UCk_Fragment_EntityReplicationDriver_Rep(
@@ -418,6 +420,25 @@ namespace ck
         CK_PROPERTY_GET(_Driver);
 
         CK_DEFINE_CONSTRUCTORS(FFragment_EntityReplicationDriver_Replica, _Driver);
+    };
+
+    // On a client, the entity of a driver parked on an owner driver that has not committed yet
+    struct FFragment_EntityReplicationDriver_AwaitingOwnerCommit
+    {
+    public:
+        CK_GENERATED_BODY(FFragment_EntityReplicationDriver_AwaitingOwnerCommit);
+
+        friend class FProcessor_ReplicationDriver_ReportOwnerCommitWait;
+
+    private:
+        TWeakObjectPtr<UCk_Fragment_EntityReplicationDriver_Rep> _Driver;
+        double _SecondsWaited = 0.0;
+        bool _Reported = false;
+
+    public:
+        CK_PROPERTY_GET(_Driver);
+
+        CK_DEFINE_CONSTRUCTORS(FFragment_EntityReplicationDriver_AwaitingOwnerCommit, _Driver);
     };
 }
 

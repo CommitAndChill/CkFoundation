@@ -660,6 +660,9 @@ auto
 
     _ParkedOnOwningEntityDriver = InOwningEntityDriver;
 
+    _AssociatedEntity.Try_Remove<ck::FFragment_EntityReplicationDriver_AwaitingOwnerCommit>();
+    _AssociatedEntity.Add<ck::FFragment_EntityReplicationDriver_AwaitingOwnerCommit>(TWeakObjectPtr<ThisType>{this});
+
     ck::ecs::Log(TEXT("Replicated driver [{}] waits for its owner driver to commit before it {} Entity [{}]: owner [{}], "
         "{}."), this,
         FString{_ReplicationDataKind == ECk_EntityReplicationDriver_DataKind::None ? TEXT("constructs") : TEXT("re-parents")},
@@ -673,6 +676,9 @@ auto
 {
     _ParkedFromKind = ECk_EntityReplicationDriver_DataKind::None;
     _ParkedOnOwningEntityDriver.Reset();
+
+    if (ck::IsValid(_AssociatedEntity))
+    { _AssociatedEntity.Try_Remove<ck::FFragment_EntityReplicationDriver_AwaitingOwnerCommit>(); }
 }
 
 auto
