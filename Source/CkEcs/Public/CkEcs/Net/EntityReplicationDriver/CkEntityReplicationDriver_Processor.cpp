@@ -15,6 +15,7 @@
 // --------------------------------------------------------------------------------------------------------------------
 
 CK_REGISTER_PROCESSOR(ck::FProcessor_ReplicationDriver_FireOnDependentReplicationComplete);
+CK_REGISTER_PROCESSOR(ck::FProcessor_ReplicationDriver_ReportOwnerCommitWait);
 
 namespace ck
 {
@@ -71,6 +72,78 @@ namespace ck
         }
 
         UUtils_Signal_OnDependentsReplicationComplete::Broadcast(InHandle, ck::MakePayload(InHandle));
+    }
+
+    // --------------------------------------------------------------------------------------------------------------------
+
+    auto
+        FProcessor_ReplicationDriver_ReportOwnerCommitWait::
+        DoTick(
+            TimeType InDeltaT)
+        -> void
+    {
+        TProcessor::DoTick(InDeltaT);
+
+        const auto MissedResumes = MoveTemp(_MissedResumes);
+
+        for (const auto& MissedResume : MissedResumes)
+        {
+            auto* Driver = MissedResume.Get();
+
+            if (ck::Is_NOT_Valid(Driver))
+            { continue; }
+
+            Driver->DoResume_FromOwningEntityDriver();
+        }
+    }
+
+    auto
+        FProcessor_ReplicationDriver_ReportOwnerCommitWait::
+        ForEachEntity(
+            TimeType InDeltaT,
+            HandleType InHandle,
+            FFragment_EntityReplicationDriver_AwaitingOwnerCommit& InWait)
+        -> void
+    {
+        auto* Driver = InWait._Driver.Get();
+
+        if (ck::Is_NOT_Valid(Driver))
+        {
+            InHandle.Remove<FFragment_EntityReplicationDriver_AwaitingOwnerCommit>();
+            return;
+        }
+
+        const auto* OwningEntityDriver = Driver->_ParkedOnOwningEntityDriver.Get();
+        const auto OwnerHasCommitted = ck::IsValid(OwningEntityDriver) && OwningEntityDriver->Get_HasPublishedReplicationData();
+
+        CK_ENSURE_IF_NOT(NOT OwnerHasCommitted,
+            TEXT("Replicated driver [{}] is still parked on owner driver [{}], which has committed: its resume was "
+                "missed. Resuming it now."), Driver, OwningEntityDriver)
+        {
+            _MissedResumes.Emplace(Driver);
+            return;
+        }
+
+        InWait._SecondsWaited += InDeltaT.Get_Seconds();
+
+        constexpr auto ReportAfterSeconds = 10.0;
+
+        if (InWait._Reported || InWait._SecondsWaited < ReportAfterSeconds)
+        { return; }
+
+        InWait._Reported = true;
+
+        if (ck::Is_NOT_Valid(OwningEntityDriver))
+        {
+            ck::ecs::Warning(TEXT("Replicated driver [{}] is still waiting for its owner driver to commit after [{}]s: the "
+                "owner driver is gone. Entity [{}] stays unconstructed until new replication data names an owner."),
+                Driver, InWait._SecondsWaited, InHandle);
+            return;
+        }
+
+        ck::ecs::Warning(TEXT("Replicated driver [{}] is still waiting for its owner driver to commit after [{}]s: owner [{}], "
+            "{}. Entity [{}] stays unconstructed until it does."),
+            Driver, InWait._SecondsWaited, OwningEntityDriver, OwningEntityDriver->Get_ConstructionHoldReason(), InHandle);
     }
 }
 
