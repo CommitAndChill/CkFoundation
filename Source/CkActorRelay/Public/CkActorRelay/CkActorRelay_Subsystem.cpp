@@ -6,6 +6,117 @@
 
 #include "CkCore/Debug/CkDebug_Utils.h"
 
+#include <UnrealEngine.h>
+#include <GameFramework/PlayerController.h>
+
+// --------------------------------------------------------------------------------------------------------------------
+
+namespace ck_actorrelay_subsystem
+{
+    constexpr auto ReconcileIntervalSeconds = 0.1f;
+    constexpr auto ControllerWithoutPlayerStateReportSeconds = 10.0;
+}
+
+// --------------------------------------------------------------------------------------------------------------------
+
+auto
+    UCk_ActorRelay_Subsystem_UE::
+    Initialize(
+        FSubsystemCollectionBase& InCollection)
+    -> void
+{
+    Super::Initialize(InCollection);
+
+    if (GetWorld()->IsNetMode(NM_Client))
+    { return; }
+
+    // Wall clock and level-triggered on purpose: see Claude.md "Channel pools"
+    auto WeakThis = TWeakObjectPtr(this);
+    _ReconcileTickerHandle = FTSTicker::GetCoreTicker().AddTicker(
+        FTickerDelegate::CreateLambda([WeakThis](float /*InDeltaSeconds*/) -> bool
+        {
+            if (ck::Is_NOT_Valid(WeakThis))
+            { return false; }
+
+            WeakThis->DoReconcile_PlayerPools();
+            return true;
+        }), ck_actorrelay_subsystem::ReconcileIntervalSeconds);
+}
+
+auto
+    UCk_ActorRelay_Subsystem_UE::
+    Deinitialize()
+    -> void
+{
+    if (_ReconcileTickerHandle.IsValid())
+    {
+        FTSTicker::GetCoreTicker().RemoveTicker(_ReconcileTickerHandle);
+        _ReconcileTickerHandle.Reset();
+    }
+
+    Super::Deinitialize();
+}
+
+auto
+    UCk_ActorRelay_Subsystem_UE::
+    DoReconcile_PlayerPools()
+    -> void
+{
+    const auto World = GetWorld();
+
+    if (ck::Is_NOT_Valid(World) || World->bIsTearingDown || World->IsNetMode(NM_Client) || NOT World->HasBegunPlay())
+    { return; }
+
+    const auto PIEIDOverride = FTemporaryPlayInEditorIDOverride{World->GetOutermost()->GetPIEInstanceID()};
+
+    for (const auto& [GroupTag, WeakGroup] : _RegisteredGroups)
+    {
+        if (const auto Group = WeakGroup.Get();
+            ck::IsValid(Group))
+        {
+            Group->DoReconcile_PlayerPools();
+        }
+    }
+
+    DoReport_ControllersWithoutPlayerState();
+}
+
+auto
+    UCk_ActorRelay_Subsystem_UE::
+    DoReport_ControllersWithoutPlayerState()
+    -> void
+{
+    const auto World = GetWorld();
+    const auto Now = FPlatformTime::Seconds();
+
+    for (auto It = World->GetPlayerControllerIterator(); It; ++It)
+    {
+        const auto PlayerController = It->Get();
+
+        if (ck::Is_NOT_Valid(PlayerController) ||
+            ck::IsValid(PlayerController->PlayerState) ||
+            NOT PlayerController->HasClientLoadedCurrentWorld())
+        { continue; }
+
+        auto& Entry = _ControllersWithoutPlayerState.FindOrAdd(PlayerController, FControllerWithoutPlayerState{Now});
+
+        if (Entry._Reported || Now - Entry._FirstSeenSeconds < ck_actorrelay_subsystem::ControllerWithoutPlayerStateReportSeconds)
+        { continue; }
+
+        Entry._Reported = true;
+        ck::actorrelay::Warning(TEXT("PlayerController [{}] has loaded this world but has had no PlayerState for [{:.1f}]s: "
+            "none of its player-owned relay channels can be built, so nothing it sends through them reaches the server"),
+            PlayerController, Now - Entry._FirstSeenSeconds);
+    }
+
+    for (auto It = _ControllersWithoutPlayerState.CreateIterator(); It; ++It)
+    {
+        if (const auto PlayerController = It.Key().Get();
+            ck::Is_NOT_Valid(PlayerController) || ck::IsValid(PlayerController->PlayerState))
+        { It.RemoveCurrent(); }
+    }
+}
+
 // --------------------------------------------------------------------------------------------------------------------
 
 auto

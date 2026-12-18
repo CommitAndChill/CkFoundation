@@ -23,6 +23,7 @@ public:
 
     friend class ACk_ActorRelay_UE;
     friend class UCk_Utils_PendingActorRelay_UE;
+    friend class UCk_ActorRelay_Subsystem_UE;
 
 public:
     auto Initialize(FSubsystemCollectionBase& InCollection) -> void override;
@@ -108,8 +109,13 @@ private:
 
     auto DoSpawnChannels() -> void;
     auto DoSpawnChannels_Server() -> void;
-    auto DoSpawnChannels_ForPlayer(APlayerController* InPlayerController) -> void;
+
+    auto DoEnsurePool_ForPlayer(APlayerController* InPlayerController) -> void;
     auto DoDestroyChannels_ForPlayer(APlayerState* InPlayerState) -> void;
+    auto DoDestroyChannels(const TArray<TObjectPtr<ACk_ActorRelay_UE>>& InChannels) -> void;
+
+    auto DoReconcile_PlayerPools() -> void;
+    auto DoPrune_DeadPlayerPools() -> void;
 
     auto DoSelectChannel_FromPool(
         TArray<TObjectPtr<ACk_ActorRelay_UE>>& InPool,
@@ -136,9 +142,6 @@ private:
 
     TMap<TWeakObjectPtr<APlayerState>, TArray<TObjectPtr<ACk_ActorRelay_UE>>> _PlayerChannels;
     TMap<TWeakObjectPtr<APlayerState>, int32> _PlayerRoundRobinIndices;
-
-    UPROPERTY(Transient)
-    TSet<TWeakObjectPtr<APlayerController>> _RegisteredPlayerControllers;
 
 private:
     FDelegateHandle _PostLoadMapWithWorldDelegateHandle;
