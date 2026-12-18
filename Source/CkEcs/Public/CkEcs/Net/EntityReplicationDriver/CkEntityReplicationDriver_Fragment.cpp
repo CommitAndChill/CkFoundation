@@ -47,8 +47,8 @@ UCk_Fragment_EntityReplicationDriver_Rep::
     if (ck::Is_NOT_Valid(World))
     {
         // ROOT FAILURE, loud on purpose: _AssociatedEntity is created ONLY here, so a driver built before
-        // its outer Actor had a UWorld stays permanently invalid and every child driver that names it as
-        // owner parks forever in a queue nothing ever drains. See CkEcs/CLAUDE.md.
+        // its outer Actor had a UWorld can never commit, and every child driver that names it as owner
+        // stays parked on it for good. See CkEcs/CLAUDE.md.
         ck::ecs::Warning(TEXT("EntityReplicationDriver constructed with NO valid UWorld (Outer=[{}]). Its associated "
             "entity can never be created, permanently stranding any dependent child drivers on the client."), GetOuter());
         return;
@@ -135,6 +135,33 @@ auto
     OnRep_ReplicationData()
     -> void
 {
+    DoOnRep_ReplicationData();
+    DoResume_ParkedChildren();
+}
+
+auto
+    UCk_Fragment_EntityReplicationDriver_Rep::
+    OnRep_ReplicationData_EntityScript()
+    -> void
+{
+    DoOnRep_ReplicationData_EntityScript();
+    DoResume_ParkedChildren();
+}
+
+auto
+    UCk_Fragment_EntityReplicationDriver_Rep::
+    OnRep_ReplicationData_Ability()
+    -> void
+{
+    DoOnRep_ReplicationData_Ability();
+    DoResume_ParkedChildren();
+}
+
+auto
+    UCk_Fragment_EntityReplicationDriver_Rep::
+    DoOnRep_ReplicationData()
+    -> void
+{
     if (_ReplicationDataKind != ECk_EntityReplicationDriver_DataKind::None)
     {
         DoReparent_ToOwningEntityDriver();
@@ -163,11 +190,17 @@ auto
 
     if (ck::Is_NOT_Valid(OwningEntity))
     {
-        // NOT a wait: a client driver's _AssociatedEntity is only ever set in its ctor, so this child can
-        // never be set up and the queue below is never drained. Root cause is the ctor no-world warning.
+        // NOT a wait: a client driver's _AssociatedEntity is only ever set in its ctor, so an owner without one
+        // never commits and never resumes this child. Root cause is the ctor no-world warning.
         ck::ecs::Warning(TEXT("Replicated child driver [{}] cannot construct: owner driver [{}] has no valid associated "
-            "entity and will never recover. Child parked in a queue that is never drained."), this, OwningEntityDriver);
-        OwningEntityDriver->_PendingChildEntityConstructions.Emplace(this);
+            "entity and will never commit. Child parked on an owner that never resumes it."), this, OwningEntityDriver);
+        OwningEntityDriver->_PendingChildEntityConstructions.AddUnique(this);
+        return;
+    }
+
+    if (Get_IsUncommittedOwningEntityDriver(OwningEntityDriver))
+    {
+        DoPark_OnOwningEntityDriver(OwningEntityDriver, ECk_EntityReplicationDriver_DataKind::Entity);
         return;
     }
 
@@ -223,7 +256,7 @@ auto
 
 auto
     UCk_Fragment_EntityReplicationDriver_Rep::
-    OnRep_ReplicationData_EntityScript() -> void
+    DoOnRep_ReplicationData_EntityScript() -> void
 {
     if (_ReplicationDataKind != ECk_EntityReplicationDriver_DataKind::None)
     {
@@ -281,12 +314,18 @@ auto
 
         if (ck::Is_NOT_Valid(OwningEntity))
         {
-            // NOT a wait: a client driver's _AssociatedEntity never recovers, so this child entity-script
-            // can never be set up and the queue below is never drained. See the ctor no-world warning.
+            // NOT a wait: a client driver's _AssociatedEntity never recovers, so an owner without one never
+            // commits and never resumes this child entity-script. See the ctor no-world warning.
             ck::ecs::Warning(TEXT("Replicated child entity-script driver [{}] cannot construct: owner driver [{}] has no "
-                "valid associated entity and will never recover. Child parked in a queue that is never drained."),
+                "valid associated entity and will never commit. Child parked on an owner that never resumes it."),
                 this, OwningEntityDriver);
-            OwningEntityDriver->_PendingChildEntityConstructions.Emplace(this);
+            OwningEntityDriver->_PendingChildEntityConstructions.AddUnique(this);
+            return;
+        }
+
+        if (Get_IsUncommittedOwningEntityDriver(OwningEntityDriver))
+        {
+            DoPark_OnOwningEntityDriver(OwningEntityDriver, ECk_EntityReplicationDriver_DataKind::EntityScript);
             return;
         }
 
@@ -372,7 +411,7 @@ auto
 
 auto
     UCk_Fragment_EntityReplicationDriver_Rep::
-    OnRep_ReplicationData_Ability()
+    DoOnRep_ReplicationData_Ability()
     -> void
 {
     if (_ReplicationDataKind != ECk_EntityReplicationDriver_DataKind::None)
@@ -407,12 +446,18 @@ auto
 
     if (ck::Is_NOT_Valid(OwningEntity))
     {
-        // NOT a wait: a client driver's _AssociatedEntity never recovers, so this child ability can never
-        // be set up and the queue below is never drained. See the ctor no-world warning.
+        // NOT a wait: a client driver's _AssociatedEntity never recovers, so an owner without one never
+        // commits and never resumes this child ability. See the ctor no-world warning.
         ck::ecs::Warning(TEXT("Replicated child ability driver [{}] cannot construct: owner driver [{}] has no valid "
-            "associated entity and will never recover. Child parked in a queue that is never drained."),
+            "associated entity and will never commit. Child parked on an owner that never resumes it."),
             this, OwningEntityDriver);
-        OwningEntityDriver->_PendingChildAbilityEntityConstructions.Emplace(this);
+        OwningEntityDriver->_PendingChildEntityConstructions.AddUnique(this);
+        return;
+    }
+
+    if (Get_IsUncommittedOwningEntityDriver(OwningEntityDriver))
+    {
+        DoPark_OnOwningEntityDriver(OwningEntityDriver, ECk_EntityReplicationDriver_DataKind::Ability);
         return;
     }
 
@@ -511,6 +556,8 @@ auto
         ECk_EntityReplicationDriver_DataKind InDataKind)
     -> void
 {
+    DoUnpark();
+
     _ReplicationDataKind = InDataKind;
     _AssociatedEntity.Add<ck::FFragment_EntityReplicationDriver_Replica>(TWeakObjectPtr<ThisType>{this});
 
@@ -531,6 +578,149 @@ auto
     _HasReportedUnresolvedOwningEntityDriver = true;
     ck::ecs::Log(TEXT("Replicated driver [{}] is waiting for its OwningEntityDriver to resolve before constructing "
         "Entity [{}]."), this, _AssociatedEntity);
+}
+
+auto
+    UCk_Fragment_EntityReplicationDriver_Rep::
+    Get_IsUncommittedOwningEntityDriver(
+        const UCk_Fragment_EntityReplicationDriver_Rep* InOwningEntityDriver) const
+    -> bool
+{
+    return InOwningEntityDriver != this
+        && InOwningEntityDriver->_ReplicationDataKind == ECk_EntityReplicationDriver_DataKind::None;
+}
+
+auto
+    UCk_Fragment_EntityReplicationDriver_Rep::
+    Get_ConstructionHoldReason() const
+    -> FString
+{
+    if (_ReplicationDataKind != ECk_EntityReplicationDriver_DataKind::None)
+    { return TEXT("it has committed"); }
+
+    if (ck::Is_NOT_Valid(_AssociatedEntity))
+    { return TEXT("it has no associated entity"); }
+
+    const auto Get_OwnerHoldReason = [this](const UCk_Fragment_EntityReplicationDriver_Rep* InOwningEntityDriver) -> FString
+    {
+        if (ck::Is_NOT_Valid(InOwningEntityDriver))
+        { return TEXT("its own owner driver is unresolved"); }
+
+        if (Get_IsUncommittedOwningEntityDriver(InOwningEntityDriver))
+        { return ck::Format_UE(TEXT("its own owner driver [{}] has not committed"), InOwningEntityDriver); }
+
+        return TEXT("its replication data has arrived and its notify has not run yet");
+    };
+
+    if (NOT _ReplicationData.Get_ConstructionInfos().IsEmpty())
+    {
+        if (AnyOf(_ReplicationData.Get_ReplicatedObjectsData().Get_Objects(), ck::algo::Is_NOT_Valid{}))
+        { return TEXT("a replicated object is unresolved"); }
+
+        return Get_OwnerHoldReason(_ReplicationData.Get_OwningEntityDriver());
+    }
+
+    if (const auto EntityScriptClass = _ReplicationData_EntityScript.Get_EntityScriptClass();
+        ck::IsValid(EntityScriptClass))
+    {
+        if (AnyOf(_ReplicationData_EntityScript.Get_ReplicatedObjectsData().Get_Objects(), ck::algo::Is_NOT_Valid{}))
+        { return TEXT("a replicated object is unresolved"); }
+
+        if (const auto* EntityScriptDefault = UCk_Utils_Object_UE::Get_ClassDefaultObject<UCk_EntityScript_UE>(EntityScriptClass);
+            ck::IsValid(EntityScriptDefault) && EntityScriptDefault->Get_IsActorBound()
+            && ck::Is_NOT_Valid(_ReplicationData_EntityScript.Get_BoundActor().Get()))
+        { return TEXT("its bound actor is unresolved"); }
+
+        return Get_OwnerHoldReason(_ReplicationData_EntityScript.Get_OwningEntityDriver());
+    }
+
+    if (ck::IsValid(_ReplicationData_Ability.Get_AbilityScriptClass()))
+    {
+        if (AnyOf(_ReplicationData_Ability.Get_ReplicatedObjectsData().Get_Objects(), ck::algo::Is_NOT_Valid{}))
+        { return TEXT("a replicated object is unresolved"); }
+
+        return Get_OwnerHoldReason(_ReplicationData_Ability.Get_OwningEntityDriver());
+    }
+
+    return TEXT("no replication data has arrived");
+}
+
+auto
+    UCk_Fragment_EntityReplicationDriver_Rep::
+    DoPark_OnOwningEntityDriver(
+        UCk_Fragment_EntityReplicationDriver_Rep* InOwningEntityDriver,
+        ECk_EntityReplicationDriver_DataKind InParkedFrom)
+    -> void
+{
+    _ParkedFromKind = InParkedFrom;
+    InOwningEntityDriver->_PendingChildEntityConstructions.AddUnique(this);
+
+    if (_ParkedOnOwningEntityDriver.Get() == InOwningEntityDriver)
+    { return; }
+
+    _ParkedOnOwningEntityDriver = InOwningEntityDriver;
+
+    ck::ecs::Log(TEXT("Replicated driver [{}] waits for its owner driver to commit before it {} Entity [{}]: owner [{}], "
+        "{}."), this,
+        FString{_ReplicationDataKind == ECk_EntityReplicationDriver_DataKind::None ? TEXT("constructs") : TEXT("re-parents")},
+        _AssociatedEntity, InOwningEntityDriver, InOwningEntityDriver->Get_ConstructionHoldReason());
+}
+
+auto
+    UCk_Fragment_EntityReplicationDriver_Rep::
+    DoUnpark()
+    -> void
+{
+    _ParkedFromKind = ECk_EntityReplicationDriver_DataKind::None;
+    _ParkedOnOwningEntityDriver.Reset();
+}
+
+auto
+    UCk_Fragment_EntityReplicationDriver_Rep::
+    DoResume_ParkedChildren()
+    -> void
+{
+    if (_ReplicationDataKind == ECk_EntityReplicationDriver_DataKind::None || _PendingChildEntityConstructions.IsEmpty())
+    { return; }
+
+    // Moved out first: a resumed child may park again, or resume children of its own
+    const auto ParkedChildren = MoveTemp(_PendingChildEntityConstructions);
+    _PendingChildEntityConstructions.Reset();
+
+    for (const auto& Child : ParkedChildren)
+    {
+        if (ck::Is_NOT_Valid(Child) || ck::Is_NOT_Valid(Child->_AssociatedEntity))
+        { continue; }
+
+        Child->DoResume_FromOwningEntityDriver();
+    }
+}
+
+auto
+    UCk_Fragment_EntityReplicationDriver_Rep::
+    DoResume_FromOwningEntityDriver()
+    -> void
+{
+    const auto ParkedFrom = _ParkedFromKind;
+    DoUnpark();
+
+    if (_ReplicationDataKind != ECk_EntityReplicationDriver_DataKind::None)
+    {
+        DoReparent_ToOwningEntityDriver();
+        return;
+    }
+
+    switch (ParkedFrom)
+    {
+        case ECk_EntityReplicationDriver_DataKind::Entity:
+        { OnRep_ReplicationData(); return; }
+        case ECk_EntityReplicationDriver_DataKind::EntityScript:
+        { OnRep_ReplicationData_EntityScript(); return; }
+        case ECk_EntityReplicationDriver_DataKind::Ability:
+        { OnRep_ReplicationData_Ability(); return; }
+        case ECk_EntityReplicationDriver_DataKind::None:
+        { return; }
+    }
 }
 
 auto
@@ -594,6 +784,14 @@ auto
         TEXT("Replicated Entity [{}] was constructed by its ReplicationDriver but has NO LifetimeOwner. Unable to "
             "follow the published owner.{}"), _AssociatedEntity, ck::Context(this))
     { return; }
+
+    if (Get_IsUncommittedOwningEntityDriver(OwningEntityDriver))
+    {
+        DoPark_OnOwningEntityDriver(OwningEntityDriver, _ReplicationDataKind);
+        return;
+    }
+
+    DoUnpark();
 
     const auto NewLifetimeOwner = OwningEntityDriver == this
         ? UCk_Utils_EntityLifetime_UE::Get_TransientEntity(_AssociatedEntity)

@@ -229,8 +229,36 @@ private:
     UPROPERTY(Transient)
     TArray<TObjectPtr<UCk_Fragment_EntityReplicationDriver_Rep>> _PendingChildEntityConstructions;
 
-    UPROPERTY(Transient)
-    TArray<TObjectPtr<UCk_Fragment_EntityReplicationDriver_Rep>> _PendingChildAbilityEntityConstructions;
+private:
+    auto
+    DoOnRep_ReplicationData() -> void;
+
+    auto
+    DoOnRep_ReplicationData_EntityScript() -> void;
+
+    auto
+    DoOnRep_ReplicationData_Ability() -> void;
+
+    auto
+    Get_IsUncommittedOwningEntityDriver(
+        const UCk_Fragment_EntityReplicationDriver_Rep* InOwningEntityDriver) const -> bool;
+
+    auto
+    Get_ConstructionHoldReason() const -> FString;
+
+    auto
+    DoPark_OnOwningEntityDriver(
+        UCk_Fragment_EntityReplicationDriver_Rep* InOwningEntityDriver,
+        ECk_EntityReplicationDriver_DataKind InParkedFrom) -> void;
+
+    auto
+    DoUnpark() -> void;
+
+    auto
+    DoResume_ParkedChildren() -> void;
+
+    auto
+    DoResume_FromOwningEntityDriver() -> void;
 
 private:
     auto
@@ -271,6 +299,12 @@ private:
     TWeakObjectPtr<UCk_Fragment_EntityReplicationDriver_Rep> _SyncedOwningEntityDriver;
 
     bool _HasReportedUnresolvedOwningEntityDriver = false;
+
+    // Client: the notify to re-run when the owner this driver is parked on commits
+    ECk_EntityReplicationDriver_DataKind _ParkedFromKind = ECk_EntityReplicationDriver_DataKind::None;
+
+    UPROPERTY(Transient)
+    TWeakObjectPtr<UCk_Fragment_EntityReplicationDriver_Rep> _ParkedOnOwningEntityDriver;
 
 public:
     // This driver itself means the world; null means unpublished or, on a client, not resolved yet
