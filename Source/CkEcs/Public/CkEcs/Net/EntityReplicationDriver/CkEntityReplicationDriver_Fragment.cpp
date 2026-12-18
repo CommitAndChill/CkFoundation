@@ -179,6 +179,7 @@ auto
 
     if (ck::Is_NOT_Valid(OwningEntityDriver))
     {
+        DoUnpark();
         DoReport_UnresolvedOwningEntityDriver();
         return;
     }
@@ -306,6 +307,7 @@ auto
     {
         if (ck::Is_NOT_Valid(OwningEntityDriver))
         {
+            DoUnpark();
             DoReport_UnresolvedOwningEntityDriver();
             return;
         }
@@ -436,6 +438,7 @@ auto
 
     if (ck::Is_NOT_Valid(OwningEntityDriver))
     {
+        DoUnpark();
         DoReport_UnresolvedOwningEntityDriver();
         return;
     }
@@ -698,6 +701,9 @@ auto
         if (ck::Is_NOT_Valid(Child) || ck::Is_NOT_Valid(Child->_AssociatedEntity))
         { continue; }
 
+        if (Child->_ParkedOnOwningEntityDriver.Get() != this)
+        { continue; }
+
         Child->DoResume_FromOwningEntityDriver();
     }
 }
@@ -781,7 +787,10 @@ auto
 
     // Null on a client is unresolved, never the world: the entity keeps its current owner
     if (ck::Is_NOT_Valid(OwningEntityDriver))
-    { return; }
+    {
+        DoUnpark();
+        return;
+    }
 
     if (ck::Is_NOT_Valid(_AssociatedEntity))
     { return; }
