@@ -145,6 +145,17 @@ pose applies again on detach (it never queues a request, so a detach and re-atta
 reject). The authority's send is unchanged and the policy is inert on a host. The one rule for callers: declare it
 at composition, on every machine.
 
+`UCk_Utils_Transform_UE::Request_HoldReplicatedPose` (`FFragment_Transform_ReplicatedPoseHold`) is the runtime
+counterpart for a client that draws a replicated entity itself for a while (a predicted path). While held, the
+net-apply handlers only mark arrivals and `FProcessor_Transform_ApplyReplicatedPose` discards the mark, so nothing
+moves the entity; the poses still land in the replication driver for the caller to read. Taking or refreshing the hold
+drops any interpolation goal and pending mark. `Request_ReleaseReplicatedPose` drops the goals and re-marks location,
+rotation and scale with no snap, so the latest received pose eases in from the drawn one, as on a detach. The hold is
+a lease: `FProcessor_Transform_ReplicatedPoseHoldLease` (client-only, before the apply processor) counts the max
+duration down and, if the owner never released, logs the entity and releases it, so a forgotten release costs a late
+ease, never a frozen entity. Inert on a host and on an entity without a replication driver. Hold and the policy are
+independent: either one makes the handlers mark.
+
 ### Late pose: anchors that follow an animated socket
 
 A skinned mesh publishes its pose (the read buffer `GetSocketTransform` uses) when its animation finishes, which with
