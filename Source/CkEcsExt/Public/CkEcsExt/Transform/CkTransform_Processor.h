@@ -151,9 +151,10 @@ namespace ck
 
     // --------------------------------------------------------------------------------------------------------------------
 
-    // Releases the replicated pose held for an entity declared YieldsToSceneNodeParent. Placed directly before the
-    // request drain so no attach can fall between the parent-driven check here and the drain's own: a parent-driven
-    // node discards the mark, any other applies the driver's latest received entries. The mark is always consumed.
+    // Releases the replicated pose held for an entity declared YieldsToSceneNodeParent or under a replicated pose hold.
+    // Placed directly before the request drain so no attach can fall between the parent-driven check here and the
+    // drain's own: a parent-driven or held node discards the mark, any other applies the driver's latest received
+    // entries. The mark is always consumed.
     class CKECSEXT_API FProcessor_Transform_ApplyReplicatedPose : public ck_exp::TProcessor<
             FProcessor_Transform_ApplyReplicatedPose,
             FCk_Handle_Transform,
@@ -177,6 +178,35 @@ namespace ck
             TimeType InDeltaT,
             HandleType InHandle,
             const FFragment_Transform_PendingReplicatedPose& InPending) -> void;
+    };
+
+    // --------------------------------------------------------------------------------------------------------------------
+
+    // Counts a replicated pose hold down and releases it when its owner never did. Runs before ApplyReplicatedPose so
+    // the release's mark applies the same frame.
+    class CKECSEXT_API FProcessor_Transform_ReplicatedPoseHoldLease : public ck_exp::TProcessor<
+            FProcessor_Transform_ReplicatedPoseHoldLease,
+            FCk_Handle_Transform,
+            ck::TReadWrite<FFragment_Transform_ReplicatedPoseHold>,
+            TExclude<FTag_DestroyEntity_Initiate>,
+            CK_IGNORE_PENDING_KILL>
+    {
+    public:
+        using Group = FGroup_Transform;
+        using RunBefore = TDepList<FProcessor_Transform_ApplyReplicatedPose>;
+        static constexpr auto NetModeRequirement = ECk_ProcessorNetModeRequirement::ClientOnly;
+        static constexpr auto WorldTypeRequirement = ECk_ProcessorWorldTypeRequirement::RuntimeOnly;
+        static constexpr auto PumpPolicy = ECk_ProcessorPumpPolicy::SkipPump;
+
+    public:
+        using TProcessor::TProcessor;
+
+    public:
+        static auto
+        ForEachEntity(
+            TimeType InDeltaT,
+            HandleType InHandle,
+            FFragment_Transform_ReplicatedPoseHold& InHold) -> void;
     };
 
     // --------------------------------------------------------------------------------------------------------------------

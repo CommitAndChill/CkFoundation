@@ -39,7 +39,8 @@ static struct FTransformRepHandlerRegistrar
                     const auto& Location = New.Get<FCk_RepData_Location>().Value;
                     const auto Snap = NOT Old.IsSet();
 
-                    if (UCk_Utils_Transform_UE::Get_IsReplicatedPoseYieldingToParent(HandleTransform))
+                    if (UCk_Utils_Transform_UE::Get_IsReplicatedPoseYieldingToParent(HandleTransform)
+                        || UCk_Utils_Transform_UE::Get_IsReplicatedPoseHeld(HandleTransform))
                     {
                         UCk_Utils_Transform_UE::Request_MarkReplicatedPosePending(HandleTransform, ECk_TransformComponents::Location,
                             Snap ? ECk_TransformComponents::Location : ECk_TransformComponents::None);
@@ -60,7 +61,8 @@ static struct FTransformRepHandlerRegistrar
                     const auto& Rotation = New.Get<FCk_RepData_Rotation>().Value;
                     const auto Snap = NOT Old.IsSet();
 
-                    if (UCk_Utils_Transform_UE::Get_IsReplicatedPoseYieldingToParent(HandleTransform))
+                    if (UCk_Utils_Transform_UE::Get_IsReplicatedPoseYieldingToParent(HandleTransform)
+                        || UCk_Utils_Transform_UE::Get_IsReplicatedPoseHeld(HandleTransform))
                     {
                         UCk_Utils_Transform_UE::Request_MarkReplicatedPosePending(HandleTransform, ECk_TransformComponents::Rotation,
                             Snap ? ECk_TransformComponents::Rotation : ECk_TransformComponents::None);
@@ -78,7 +80,8 @@ static struct FTransformRepHandlerRegistrar
                     if (ck::Is_NOT_Valid(HandleTransform))
                     { return ECk_Persistence_ApplyResult::NotReady; }
 
-                    if (UCk_Utils_Transform_UE::Get_IsReplicatedPoseYieldingToParent(HandleTransform))
+                    if (UCk_Utils_Transform_UE::Get_IsReplicatedPoseYieldingToParent(HandleTransform)
+                        || UCk_Utils_Transform_UE::Get_IsReplicatedPoseHeld(HandleTransform))
                     {
                         UCk_Utils_Transform_UE::Request_MarkReplicatedPosePending(HandleTransform, ECk_TransformComponents::Scale,
                             Old.IsSet() ? ECk_TransformComponents::None : ECk_TransformComponents::Scale);

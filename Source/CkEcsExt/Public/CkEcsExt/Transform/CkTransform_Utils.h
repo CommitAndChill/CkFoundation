@@ -225,12 +225,43 @@ public:
         ECk_Transform_ReplicatedPosePolicy InPolicy,
         const FCk_Delegate_Request_OnCompleted& InDelegate);
 
+    /** Inert where the entity has authority or is not replicated. On a machine without authority, replicated poses
+     *  stop moving the entity until Request_ReleaseReplicatedPose, which eases the latest received pose in. A lease:
+     *  after InMaxDuration (> 0) the hold releases itself with a log line. Calling it while held replaces the remaining
+     *  time. Independent of the replicated pose policy. Immediate. */
+    UFUNCTION(BlueprintCallable,
+              Category = "Ck|Utils|Transform",
+              DisplayName = "[Ck][Transform] Request Hold Replicated Pose",
+              meta = (AutoCreateRefTerm = "InDelegate"))
+    static FCk_Handle_Transform
+    Request_HoldReplicatedPose(
+        UPARAM(ref) FCk_Handle_Transform& InHandle,
+        FCk_Time InMaxDuration,
+        const FCk_Delegate_Request_OnCompleted& InDelegate);
+
+    /** No-op when not held. Immediate. */
+    UFUNCTION(BlueprintCallable,
+              Category = "Ck|Utils|Transform",
+              DisplayName = "[Ck][Transform] Request Release Replicated Pose",
+              meta = (AutoCreateRefTerm = "InDelegate"))
+    static FCk_Handle_Transform
+    Request_ReleaseReplicatedPose(
+        UPARAM(ref) FCk_Handle_Transform& InHandle,
+        const FCk_Delegate_Request_OnCompleted& InDelegate);
+
 public:
     UFUNCTION(BlueprintPure,
               Category = "Ck|Utils|Transform",
               DisplayName = "[Ck][Transform] Get Replicated Pose Policy")
     static ECk_Transform_ReplicatedPosePolicy
     Get_ReplicatedPosePolicy(
+        const FCk_Handle_Transform& InHandle);
+
+    UFUNCTION(BlueprintPure,
+              Category = "Ck|Utils|Transform",
+              DisplayName = "[Ck][Transform] Get Is Replicated Pose Held")
+    static bool
+    Get_IsReplicatedPoseHeld(
         const FCk_Handle_Transform& InHandle);
 
     UFUNCTION(BlueprintPure,

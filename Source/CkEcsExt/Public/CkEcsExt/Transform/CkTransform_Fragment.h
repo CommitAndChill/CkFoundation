@@ -74,6 +74,28 @@ namespace ck
         CK_DEFINE_CONSTRUCTORS(FFragment_Transform_PendingReplicatedPose, _Components, _SnapComponents);
     };
 
+    // --------------------------------------------------------------------------------------------------------------------
+
+    // UCk_Utils_Transform_UE::Request_HoldReplicatedPose: arrivals are marked and discarded until the owner releases the
+    // hold or _RemainingTime runs out (FProcessor_Transform_ReplicatedPoseHoldLease). Local to the client that holds it.
+    struct FFragment_Transform_ReplicatedPoseHold
+    {
+    public:
+        CK_GENERATED_BODY(FFragment_Transform_ReplicatedPoseHold);
+
+    public:
+        friend class FProcessor_Transform_ReplicatedPoseHoldLease;
+        friend UCk_Utils_Transform_UE;
+
+    private:
+        FCk_Time _RemainingTime;
+
+    public:
+        CK_PROPERTY_GET(_RemainingTime);
+
+    public:
+        CK_DEFINE_CONSTRUCTORS(FFragment_Transform_ReplicatedPoseHold, _RemainingTime);
+    };
 
     // --------------------------------------------------------------------------------------------------------------------
 
