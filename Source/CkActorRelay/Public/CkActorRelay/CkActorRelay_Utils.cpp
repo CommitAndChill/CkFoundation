@@ -61,6 +61,14 @@ auto
                 return;
             }
 
+            if (Kind == ECk_ActorRelay_AcquireKind::ForPlayer && ck::Is_NOT_Valid(WeakPlayer))
+            {
+                ck::actorrelay::Log(TEXT("Dropping a pending channel acquire in group [{}]: the PlayerState it was "
+                    "requested for is gone"), Subsystem->Get_GroupTag());
+                Subsystem->_OnChannelReadyChanged.Remove(*SubHandlePtr);
+                return;
+            }
+
             auto Snapshot = FCk_Handle_PendingActorRelay{};
             Snapshot._GroupSubsystem = WeakSubsystem;
             Snapshot._Kind = Kind;
@@ -119,6 +127,14 @@ auto
             auto Subsystem = WeakSubsystem.Get();
             if (ck::Is_NOT_Valid(Subsystem))
             { return; }
+
+            if (Kind == ECk_ActorRelay_AcquireKind::ForPlayer && ck::Is_NOT_Valid(WeakPlayer))
+            {
+                ck::actorrelay::Log(TEXT("Dropping a pending channel acquire in group [{}]: the PlayerState it was "
+                    "requested for is gone"), Subsystem->Get_GroupTag());
+                Subsystem->_OnChannelReadyChanged.Remove(*SubHandlePtr);
+                return;
+            }
 
             auto Snapshot = FCk_Handle_PendingActorRelay{};
             Snapshot._GroupSubsystem = WeakSubsystem;

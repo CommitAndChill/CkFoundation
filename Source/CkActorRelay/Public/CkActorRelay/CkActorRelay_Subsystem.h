@@ -4,8 +4,11 @@
 
 #include "CkCore/Subsystems/GameWorldSubsytem/CkGameWorldSubsystem.h"
 
+#include <Containers/Ticker.h>
+
 #include "CkActorRelay_Subsystem.generated.h"
 
+class APlayerController;
 class UCk_ActorRelay_Group_Subsystem_Base_UE;
 
 // --------------------------------------------------------------------------------------------------------------------
@@ -19,6 +22,10 @@ public:
     CK_GENERATED_BODY(UCk_ActorRelay_Subsystem_UE);
 
     friend class UCk_ActorRelay_Group_Subsystem_Base_UE;
+
+public:
+    auto Initialize(FSubsystemCollectionBase& InCollection) -> void override;
+    auto Deinitialize() -> void override;
 
 public:
     UFUNCTION(BlueprintPure, Category = "Ck|Utils|ActorRelay",
@@ -49,8 +56,23 @@ private:
     DoUnregisterGroup(
         UCk_ActorRelay_Group_Subsystem_Base_UE* InGroupSubsystem) -> void;
 
+    auto
+    DoReconcile_PlayerPools() -> void;
+
+    auto
+    DoReport_ControllersWithoutPlayerState() -> void;
+
 private:
     TMap<FGameplayTag, TWeakObjectPtr<UCk_ActorRelay_Group_Subsystem_Base_UE>> _RegisteredGroups;
+
+    FTSTicker::FDelegateHandle _ReconcileTickerHandle;
+
+    struct FControllerWithoutPlayerState
+    {
+        double _FirstSeenSeconds = 0.0;
+        bool _Reported = false;
+    };
+    TMap<TWeakObjectPtr<APlayerController>, FControllerWithoutPlayerState> _ControllersWithoutPlayerState;
 };
 
 // --------------------------------------------------------------------------------------------------------------------

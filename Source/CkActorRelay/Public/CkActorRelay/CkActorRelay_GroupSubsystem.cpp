@@ -133,7 +133,7 @@ auto
     {
         for (auto It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
         {
-            DoSpawnChannels_ForPlayer(It->Get());
+            DoEnsurePool_ForPlayer(It->Get());
         }
     }
 }
@@ -593,31 +593,35 @@ auto
 
 auto
     UCk_ActorRelay_Group_Subsystem_Base_UE::
-    DoSpawnChannels_ForPlayer(
+    DoEnsurePool_ForPlayer(
         APlayerController* InPlayerController)
     -> void
 {
-    auto AlreadyRegistered = false;
-    _RegisteredPlayerControllers.Add(InPlayerController, &AlreadyRegistered);
+    if (ck::Is_NOT_Valid(InPlayerController) || InPlayerController->GetWorld() != GetWorld())
+    { return; }
 
-    if (AlreadyRegistered)
+    const auto PlayerState = InPlayerController->PlayerState.Get();
+
+    if (ck::Is_NOT_Valid(PlayerState))
+    { return; }
+
+    if (NOT InPlayerController->HasClientLoadedCurrentWorld())
+    { return; }
+
+    if (_PlayerChannels.Contains(PlayerState))
     { return; }
 
     const auto NumChannels = Get_WarmChannelCount();
 
-    ck::actorrelay::Log(TEXT("Spawning [{}] warm player channels (cap [{}]) for PlayerController [{}] in group [{}]"),
-        NumChannels, Get_ChannelCount(), InPlayerController->GetName(), Get_GroupTag());
+    ck::actorrelay::Log(TEXT("Spawning [{}] warm player channels (cap [{}]) for PlayerState [{}] of PlayerController [{}] in group [{}]"),
+        NumChannels, Get_ChannelCount(), PlayerState->GetName(), InPlayerController->GetName(), Get_GroupTag());
 
     for (auto Index = 0; Index < NumChannels; ++Index)
     {
         [[maybe_unused]] auto Channel = DoSpawnAndRegister_Channel(
-            [&](ACk_ActorRelay_UE* InNewChannel)
+            [PlayerState](ACk_ActorRelay_UE* InNewChannel)
             {
-                if (const auto PlayerState = InPlayerController->PlayerState;
-                    ck::IsValid(PlayerState))
-                {
-                    InNewChannel->SetOwner(PlayerState);
-                }
+                InNewChannel->SetOwner(PlayerState);
             });
     }
 }
@@ -636,7 +640,19 @@ auto
     ck::actorrelay::Log(TEXT("Destroying [{}] channels for PlayerState [{}] in group [{}]"),
         FoundPool->Num(), InPlayerState->GetName(), Get_GroupTag());
 
-    for (const auto& Channel : *FoundPool)
+    DoDestroyChannels(*FoundPool);
+
+    _PlayerChannels.Remove(InPlayerState);
+    _PlayerRoundRobinIndices.Remove(InPlayerState);
+}
+
+auto
+    UCk_ActorRelay_Group_Subsystem_Base_UE::
+    DoDestroyChannels(
+        const TArray<TObjectPtr<ACk_ActorRelay_UE>>& InChannels)
+    -> void
+{
+    for (const auto& Channel : InChannels)
     {
         if (ck::Is_NOT_Valid(Channel))
         { continue; }
@@ -650,9 +666,63 @@ auto
 
         Channel->Destroy();
     }
+}
 
-    _PlayerChannels.Remove(InPlayerState);
-    _PlayerRoundRobinIndices.Remove(InPlayerState);
+auto
+    UCk_ActorRelay_Group_Subsystem_Base_UE::
+    DoReconcile_PlayerPools()
+    -> void
+{
+    if (Get_OwnershipPolicy() == ECk_ActorRelay_OwnershipPolicy::ServerOwned)
+    { return; }
+
+    const auto World = GetWorld();
+
+    if (World->IsNetMode(NM_Client) || NOT World->HasBegunPlay())
+    { return; }
+
+    DoPrune_DeadPlayerPools();
+
+    for (auto It = World->GetPlayerControllerIterator(); It; ++It)
+    {
+        DoEnsurePool_ForPlayer(It->Get());
+    }
+}
+
+auto
+    UCk_ActorRelay_Group_Subsystem_Base_UE::
+    DoPrune_DeadPlayerPools()
+    -> void
+{
+    // KeepAlive keeps the channels for what they lifetime-own; only the unresolvable entry goes
+    const auto DestroyChannels = Get_DisconnectPolicy() == ECk_ActorRelay_DisconnectPolicy::DestroyChannels;
+
+    for (auto It = _PlayerChannels.CreateIterator(); It; ++It)
+    {
+        if (const auto PlayerState = It.Key().Get();
+            ck::IsValid(PlayerState) && PlayerState->GetWorld() == GetWorld())
+        { continue; }
+
+        if (DestroyChannels)
+        {
+            ck::actorrelay::Log(TEXT("Destroying [{}] channels of a PlayerState that is gone in group [{}]"),
+                It.Value().Num(), Get_GroupTag());
+            DoDestroyChannels(It.Value());
+        }
+        else
+        {
+            ck::actorrelay::Log(TEXT("Keeping [{}] channels of a PlayerState that is gone in group [{}] (KeepAlive); "
+                "they leave the pool"), It.Value().Num(), Get_GroupTag());
+        }
+
+        It.RemoveCurrent();
+    }
+
+    for (auto It = _PlayerRoundRobinIndices.CreateIterator(); It; ++It)
+    {
+        if (NOT _PlayerChannels.Contains(It.Key()))
+        { It.RemoveCurrent(); }
+    }
 }
 
 // --------------------------------------------------------------------------------------------------------------------
@@ -679,32 +749,6 @@ auto
     _ServerRoundRobinIndex = 0;
     _PlayerRoundRobinIndices.Reset();
 
-    for (const auto& ValidPCList = _RegisteredPlayerControllers.Array();
-         const auto& PC : ValidPCList)
-    {
-        if (ck::IsValid(PC) && PC->GetWorld() == InWorld)
-        { continue; }
-
-        _RegisteredPlayerControllers.Remove(PC);
-
-        if (ck::IsValid(PC) && ck::IsValid(PC->PlayerState))
-        {
-            _PlayerChannels.Remove(PC->PlayerState);
-            _PlayerRoundRobinIndices.Remove(PC->PlayerState);
-        }
-    }
-
-    // The loop above can only remove entries via a still-valid PC — a PC destroyed
-    // before this point leaves its PlayerState entry behind forever (the subsystem
-    // outlives worlds). Prune any entry whose PlayerState is dead or foreign.
-    for (auto It = _PlayerChannels.CreateIterator(); It; ++It)
-    {
-        const auto PlayerState = It.Key().Get();
-
-        if (ck::Is_NOT_Valid(PlayerState) || PlayerState->GetWorld() != InWorld)
-        { It.RemoveCurrent(); }
-    }
-
     _ServerChannels = ck::algo::Filter(_ServerChannels, [&](const ACk_ActorRelay_UE* InChannel)
     {
         return ck::IsValid(InChannel) && InChannel->GetWorld() == InWorld;
@@ -719,10 +763,7 @@ auto
     }
     else
     {
-        for (auto It = InWorld->GetPlayerControllerIterator(); It; ++It)
-        {
-            DoSpawnChannels_ForPlayer(It->Get());
-        }
+        DoReconcile_PlayerPools();
     }
 }
 
@@ -736,13 +777,7 @@ auto
     if (Get_OwnershipPolicy() == ECk_ActorRelay_OwnershipPolicy::ServerOwned)
     { return; }
 
-    if (NOT _RegisteredPlayerControllers.Contains(InNewPlayer))
-    {
-        ck::actorrelay::Log(TEXT("OnPostLoginEvent: Spawning channels for new player [{}] in group [{}]"),
-            InNewPlayer->GetName(), Get_GroupTag());
-
-        DoSpawnChannels_ForPlayer(InNewPlayer);
-    }
+    DoEnsurePool_ForPlayer(InNewPlayer);
 }
 
 auto
@@ -759,8 +794,6 @@ auto
 
     if (ck::Is_NOT_Valid(PlayerController))
     { return; }
-
-    _RegisteredPlayerControllers.Remove(PlayerController);
 
     auto PlayerState = PlayerController->PlayerState;
 
