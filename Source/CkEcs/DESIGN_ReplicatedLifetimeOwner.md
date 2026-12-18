@@ -28,7 +28,8 @@ Two neighbours of the same class - "a client child whose replicated owner is not
 - A late joiner receives a child whose build owner no longer exists. `_OwningEntityDriver` is null,
   `OnRep_ReplicationData` ensures and returns (`CkEntityReplicationDriver_Fragment.cpp:138`), and
   nothing retries. The EntityScript and Ability OnReps dereference it unchecked (`:248`, `:349`).
-- `_PendingChildEntityConstructions` is appended to (`:151`, `:257`) and never drained.
+- `_PendingChildEntityConstructions` is appended to (`:151`, `:257`) and never drained. (Drained since
+  2026-12-18: Open items below.)
 
 ## What the engine guarantees (read from the 5.8 Iris source)
 
@@ -218,6 +219,9 @@ soak, not just the new rows. A is the fallback if the cascade must not change.
   `Ck.EntityLifetime.Net.OrdinaryTeardown_HostCreatesNoDestroyRpc`.
 - `_PendingChildEntityConstructions` / `_PendingChildAbilityEntityConstructions`: dead queues. Either
   drain them when the owner's entity becomes valid or delete them and keep the warning truthful.
+  Done 2026-12-18: one list. A child waits on an owner driver that has not committed, and the owner
+  resumes it at the end of its own notify (`CkEcs/Claude.md`, Published lifetime owner). An owner
+  with no entity still never resumes its children, and still warns.
 - `CkEcs/CLAUDE.md` names `ECk_Processor_NetModePolicy`, a type that does not exist.
 
 ## Tests (red first, CkTests)

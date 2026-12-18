@@ -907,6 +907,20 @@ A null owner at a driver's FIRST notify is an ordinary arrival order (the owner 
 driver waits without constructing and relies on Iris notifying again when the reference maps. The first wait logs
 once at `Log`; there is no stall watchdog for it yet.
 
+A replica never constructs, and never re-parents, under an owner driver that has not committed on this client
+(`_ReplicationDataKind` still `None`). That owner's constructor-made entity has no lifetime owner yet, and an owner
+hosted on another root can be notified after its child: a child set up under it ensured in `Get_LifetimeOwner` once
+per construction script and was left with no ContextOwner (BusterBlock #3276, 2026-12-18). The child parks on the
+owner (`_PendingChildEntityConstructions`, one list for all three notifies) and logs once per wait at `Log` with the
+reason the owner is held. The owner resumes the children still parked on it at the end of its own notify, after it
+has its lifetime owner, not from `DoCommit_Construction`, which runs before that. A resumed child re-runs the notify
+it parked from, so every guard is read again; a committed child re-runs the re-parent. A park ends when the child
+commits, re-parents, or its owner becomes unresolved (the null-owner wait above takes over). A child still parked
+after 10 s is reported once at `Warning` by `FProcessor_ReplicationDriver_ReportOwnerCommitWait` (ClientOnly, counts
+`DeltaT`), naming the owner and why it is held, and keeps waiting; the same pass ensures and resumes a child whose
+owner committed without resuming it. Rows: the `OwnerCommitOrder` spec in CkTests. The ability notify shares the
+code and has no row.
+
 ### Messages on an entity's own driver (`ck::entity_relay`)
 
 `UCk_Fragment_EntityReplicationDriver_Rep::Multicast_RelayToEntity[_Reliable]` carries one `FInstancedStruct` to
@@ -1035,7 +1049,7 @@ the saved row onto.
 
 ### Replication-driver failure modes worth naming
 
-1. **Driver constructed with no UWorld.** `UCk_Fragment_EntityReplicationDriver_Rep::_AssociatedEntity` is created ONLY in the constructor, so a driver built on a client before its outer Actor had a UWorld stays permanently invalid; every child driver naming it as owner parks in `_PendingChildEntityConstructions` / `_PendingChildAbilityEntityConstructions`, which are never drained. Symptom: a silently-missing replicated subtree followed ~10s later by PendingReplicationRetry timeouts. Investigated 2026-06 — never reproduced across same-actor + cross-actor burst stress (see the EntityReplicationDriver.Net tests). The three OnRep park sites therefore log loudly rather than treating the state as a wait.
+1. **Driver constructed with no UWorld.** `UCk_Fragment_EntityReplicationDriver_Rep::_AssociatedEntity` is created ONLY in the constructor, so a driver built on a client before its outer Actor had a UWorld stays permanently invalid: it can never commit, so every child driver naming it as owner stays parked on it (`_PendingChildEntityConstructions`) for good. Symptom: a silently-missing replicated subtree followed ~10s later by PendingReplicationRetry timeouts. Investigated 2026-06 — never reproduced across same-actor + cross-actor burst stress (see the EntityReplicationDriver.Net tests). The three OnRep sites for an owner WITHOUT an entity therefore warn rather than treating the state as a wait. An owner that has its entity and has not committed yet is the ordinary wait (§ Published lifetime owner).
 2. **OnReplicationComplete fire-gate stall.** The dispatcher's 5s dev / 2s shipping timeout only bounds entries some dispatcher on this net mode actually drains. An entry NOTHING drains (e.g. `FTag_RepFragments_PendingApply` stamped on a world whose ClientOnly dispatcher never runs) held the gate FOREVER and silently hung every OnReplicationComplete consumer, including a client replica's `Promise_OnEntityReady` — found via the post-v3-load HUD hang, 2026-07-14. `FFragment_RepDriver_FireGateStall` now accumulates the held time and, past 10s, ensures naming the blocking entity.
 
 ### Net ↔ Persistence split
