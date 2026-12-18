@@ -33,6 +33,7 @@ CK_REGISTER_PROCESSOR(ck::FProcessor_Transform_SyncFromActor);
 CK_REGISTER_PROCESSOR(ck::FProcessor_Transform_SyncFromMeshSocket);
 CK_REGISTER_PROCESSOR(ck::FProcessor_Transform_InterpolateToGoal_Location);
 CK_REGISTER_PROCESSOR(ck::FProcessor_Transform_InterpolateToGoal_Rotation);
+CK_REGISTER_PROCESSOR(ck::FProcessor_Transform_ReplicatedPoseHoldLease);
 CK_REGISTER_PROCESSOR(ck::FProcessor_Transform_ApplyReplicatedPose);
 CK_REGISTER_PROCESSOR(ck::FProcessor_Transform_HandleRequests);
 CK_REGISTER_PROCESSOR(ck::FProcessor_Transform_SyncToActor);
@@ -268,7 +269,7 @@ namespace ck
 
         InHandle.Remove<MarkedDirtyBy>();
 
-        if (ck_transform::Get_IsParentDrivenSceneNode(InHandle))
+        if (ck_transform::Get_IsParentDrivenSceneNode(InHandle) || UCk_Utils_Transform_UE::Get_IsReplicatedPoseHeld(InHandle))
         { return; }
 
         // A null entry means the authority never sent that component: there is nothing to apply for it.
@@ -300,6 +301,26 @@ namespace ck
                 UCk_Utils_Transform_UE::Apply_ReplicatedScale(InHandle, Scale->Value);
             }
         }
+    }
+
+    // --------------------------------------------------------------------------------------------------------------------
+
+    auto
+        FProcessor_Transform_ReplicatedPoseHoldLease::
+        ForEachEntity(
+            TimeType InDeltaT,
+            HandleType InHandle,
+            FFragment_Transform_ReplicatedPoseHold& InHold)
+        -> void
+    {
+        InHold._RemainingTime -= InDeltaT;
+
+        if (InHold._RemainingTime > FCk_Time::ZeroSecond())
+        { return; }
+
+        ecs_extension::Log(TEXT("Replicated pose hold on Entity [{}] expired without its owner releasing it; releasing it"), InHandle);
+
+        UCk_Utils_Transform_UE::Request_ReleaseReplicatedPose(InHandle, {});
     }
 
     // --------------------------------------------------------------------------------------------------------------------

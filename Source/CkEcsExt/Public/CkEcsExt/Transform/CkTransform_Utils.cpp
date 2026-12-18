@@ -408,6 +408,76 @@ auto
 
 auto
     UCk_Utils_Transform_UE::
+    Request_HoldReplicatedPose(
+        FCk_Handle_Transform& InHandle,
+        FCk_Time InMaxDuration,
+        const FCk_Delegate_Request_OnCompleted& InDelegate)
+    -> FCk_Handle_Transform
+{
+    CK_ENSURE_IF_NOT(InMaxDuration > FCk_Time::ZeroSecond(),
+        TEXT("Unable to hold the replicated pose of [{}] because its max duration [{}] is not greater than zero"),
+        InHandle, InMaxDuration)
+    {
+        InDelegate.ExecuteIfBound(InHandle, ECk_Request_OperationResult::Failed_NotEnqueued);
+        return InHandle;
+    }
+
+    if (UCk_Utils_Net_UE::Get_IsEntityNetMode_Host(InHandle)
+        || NOT InHandle.Has<TObjectPtr<UCk_Fragment_EntityReplicationDriver_Rep>>())
+    {
+        InDelegate.ExecuteIfBound(InHandle, ECk_Request_OperationResult::Succeeded);
+        return InHandle;
+    }
+
+    InHandle.AddOrGet<ck::FFragment_Transform_ReplicatedPoseHold>() = ck::FFragment_Transform_ReplicatedPoseHold{InMaxDuration};
+
+    InHandle.Try_Remove<ck::FFragment_TransformInterpolation_NewGoal_Location>();
+    InHandle.Try_Remove<ck::FFragment_TransformInterpolation_NewGoal_Rotation>();
+    InHandle.Try_Remove<ck::FFragment_Transform_PendingReplicatedPose>();
+
+    InDelegate.ExecuteIfBound(InHandle, ECk_Request_OperationResult::Succeeded);
+
+    return InHandle;
+}
+
+auto
+    UCk_Utils_Transform_UE::
+    Request_ReleaseReplicatedPose(
+        FCk_Handle_Transform& InHandle,
+        const FCk_Delegate_Request_OnCompleted& InDelegate)
+    -> FCk_Handle_Transform
+{
+    if (NOT Get_IsReplicatedPoseHeld(InHandle))
+    {
+        InDelegate.ExecuteIfBound(InHandle, ECk_Request_OperationResult::Succeeded);
+        return InHandle;
+    }
+
+    InHandle.Remove<ck::FFragment_Transform_ReplicatedPoseHold>();
+
+    InHandle.Try_Remove<ck::FFragment_TransformInterpolation_NewGoal_Location>();
+    InHandle.Try_Remove<ck::FFragment_TransformInterpolation_NewGoal_Rotation>();
+
+    Request_MarkReplicatedPosePending(InHandle,
+        ECk_TransformComponents::Location | ECk_TransformComponents::Rotation | ECk_TransformComponents::Scale,
+        ECk_TransformComponents::None);
+
+    InDelegate.ExecuteIfBound(InHandle, ECk_Request_OperationResult::Succeeded);
+
+    return InHandle;
+}
+
+auto
+    UCk_Utils_Transform_UE::
+    Get_IsReplicatedPoseHeld(
+        const FCk_Handle_Transform& InHandle)
+    -> bool
+{
+    return InHandle.Has<ck::FFragment_Transform_ReplicatedPoseHold>();
+}
+
+auto
+    UCk_Utils_Transform_UE::
     Apply_ReplicatedLocation(
         FCk_Handle_Transform& InHandle,
         const FVector& InLocation,
