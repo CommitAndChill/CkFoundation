@@ -3,7 +3,9 @@
 #include "CkCore/Actor/CkActor_Utils.h"
 
 #include "CkEcs/CkEcsLog.h"
+#include "CkEcs/EntityBridge/CkEntityBridge_Utils.h"
 #include "CkEcs/EntityLifetime/CkEntityLifetime_Utils.h"
+#include "CkEcs/Net/EntityReplicationDriver/CkEntityReplicationDriver_Fragment.h"
 #include "CkEcs/Handle/CkHandle_Utils.h"
 #include "CkEcs/Scheduler/CkProcessorGraph.h"
 #include "CkEcs/Scheduler/CkProcessorGroups.h"
@@ -13,7 +15,9 @@
 #include "CkProfile/Stats/CkStats.h"
 
 #include <Engine/World.h>
+#include <GameFramework/Actor.h>
 #include <GameFramework/WorldSettings.h>
+#include <UObject/UObjectHash.h>
 #include <Engine/Engine.h>
 #include <HAL/FileManager.h>
 #include <Misc/FileHelper.h>
@@ -396,6 +400,14 @@ auto
     }
 
     DoBuildGraphAndSpawnActors(InWorld);
+
+#if CK_DISABLE_ENSURE_CHECKS == 0
+    if (NOT _OnActorDestroyedHandle.IsValid())
+    {
+        _OnActorDestroyedHandle = InWorld.AddOnActorDestroyedHandler(FOnActorDestroyed::FDelegate::CreateUObject(
+            this, &UCk_EcsWorld_Subsystem_UE::DoReport_HostActorDestroyedWithForeignDrivers));
+    }
+#endif
 }
 
 auto
@@ -404,8 +416,93 @@ auto
         UWorld& InWorld)
     -> void
 {
+    if (_OnActorDestroyedHandle.IsValid())
+    {
+        InWorld.RemoveOnActorDestroyedHandler(_OnActorDestroyedHandle);
+        _OnActorDestroyedHandle.Reset();
+    }
+
     Super::OnWorldEndPlay(InWorld);
     DoTeardown_WorldEntities();
+}
+
+auto
+    UCk_EcsWorld_Subsystem_UE::
+    DoReport_HostActorDestroyedWithForeignDrivers(
+        AActor* InActor) const
+    -> void
+{
+    if (ck::Is_NOT_Valid(InActor) || NOT InActor->HasAuthority() || NOT InActor->GetIsReplicated())
+    { return; }
+
+    if (const auto NetMode = InActor->GetNetMode();
+        NetMode != NM_ListenServer && NetMode != NM_DedicatedServer)
+    { return; }
+
+    if (const auto* World = InActor->GetWorld();
+        ck::Is_NOT_Valid(World) || World->bIsTearingDown)
+    { return; }
+
+    TArray<UObject*> HostedObjects;
+    GetObjectsWithOuter(InActor, HostedObjects, EGetObjectsFlags::None);
+
+    const auto ActorEntity = UCk_Utils_EntityBridge_UE::TryGet_Entity(InActor);
+    auto NumForeign = 0;
+    auto FirstForeign = FCk_Handle{};
+    const UCk_Fragment_EntityReplicationDriver_Rep* FirstForeignDriver = nullptr;
+
+    for (auto* HostedObject : HostedObjects)
+    {
+        auto* Driver = Cast<UCk_Fragment_EntityReplicationDriver_Rep>(HostedObject);
+        if (ck::Is_NOT_Valid(Driver) || NOT InActor->IsReplicatedSubObjectRegistered(Driver))
+        { continue; }
+
+        const auto Entity = Driver->Get_AssociatedEntity();
+        if (ck::Is_NOT_Valid(Entity)
+            || Entity.Has_Any<ck::FTag_DestroyEntity_Initiate, ck::FTag_DestroyEntity_Await, ck::FTag_DestroyEntity_Finalize>())
+        { continue; }
+
+        auto IsInActorSubtree = false;
+        auto Current = Entity;
+        for (auto Depth = 0; Depth < 256 && ck::IsValid(Current); ++Depth)
+        {
+            if (ck::IsValid(ActorEntity) && Current == ActorEntity)
+            {
+                IsInActorSubtree = true;
+                break;
+            }
+
+            if (NOT Current.Has<ck::FFragment_LifetimeOwner>())
+            { break; }
+
+            Current = UCk_Utils_EntityLifetime_UE::Get_LifetimeOwner(Current, ECk_PendingKill_Policy::IncludePendingKill);
+        }
+
+        if (IsInActorSubtree)
+        { continue; }
+
+        if (NumForeign++ == 0)
+        {
+            FirstForeign = Entity;
+            FirstForeignDriver = Driver;
+        }
+    }
+
+    if (NumForeign == 0)
+    { return; }
+
+    const auto EntityScriptClass = FirstForeignDriver->Get_ReplicationData_EntityScript().Get_EntityScriptClass();
+    const auto& ConstructionInfos = FirstForeignDriver->Get_ReplicationData().Get_ConstructionInfos();
+    const auto EntityClass = ck::IsValid(EntityScriptClass) ? EntityScriptClass->GetName()
+        : NOT ConstructionInfos.IsEmpty() && ck::IsValid(ConstructionInfos[0].Get_ConstructionScript())
+            ? ConstructionInfos[0].Get_ConstructionScript()->GetName() : FString{TEXT("<unpublished>")};
+
+    CK_ENSURE_IF_NOT(false,
+        TEXT("Actor [{}] is destroyed while it hosts the replication drivers of [{}] live entities outside its entity subtree, "
+            "first [{}] class [{}] (lifetime owner [{}]): clients lose these entities while the host keeps them"),
+        InActor, NumForeign, FirstForeign, EntityClass,
+        UCk_Utils_EntityLifetime_UE::Get_LifetimeOwner(FirstForeign, ECk_PendingKill_Policy::IncludePendingKill))
+    { return; }
 }
 
 auto

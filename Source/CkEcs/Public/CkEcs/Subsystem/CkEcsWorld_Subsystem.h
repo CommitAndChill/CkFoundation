@@ -187,6 +187,12 @@ public:
     OnWorldEndPlay(
         UWorld& InWorld) -> void override;
 
+private:
+    auto
+    DoReport_HostActorDestroyedWithForeignDrivers(
+        AActor* InActor) const -> void;
+
+public:
     // Safe to call mid-tick — the rebuild is deferred to FCoreDelegates::OnEndFrame, and repeat calls
     // within one frame collapse into a single rebuild.
     auto
@@ -293,6 +299,7 @@ private:
     bool _WorldTeardownInProgress = false;
     bool _WorldTeardownComplete = false;
     FDelegateHandle _OnEndFrameHandle;
+    FDelegateHandle _OnActorDestroyedHandle;
 
     ECk_EcsWorld_LoadHold _LoadHold = ECk_EcsWorld_LoadHold::None;
     int32 _LastPumpSkippedGroupCount = 0;
