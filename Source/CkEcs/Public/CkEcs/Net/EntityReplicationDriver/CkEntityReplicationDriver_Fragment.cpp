@@ -251,7 +251,7 @@ auto
     // A Replicated Entity built from inside the OwningEntity's ConstructionScript is a dependent of it
     if (_ReplicationData.Get_IsOwningEntityDriverDependentOnThis() && NOT IsSelfReferencing)
     {
-        DoAdd_SyncedDependentOf(OwningEntityDriver);
+        DoTryAdd_SyncedDependentOf(OwningEntityDriver);
     }
 }
 
@@ -386,7 +386,7 @@ auto
         if (ck::Is_NOT_Valid(CurrentOwningEntityDriver))
         { return; }
 
-        ThisAsWeakPtr->DoAdd_SyncedDependentOf(CurrentOwningEntityDriver);
+        ThisAsWeakPtr->DoTryAdd_SyncedDependentOf(CurrentOwningEntityDriver);
     };
 
     const auto ReplicaConnectionSettings = FCk_Net_ConnectionSettings
@@ -551,6 +551,18 @@ auto
 {
     InOwningEntityDriver->DoAdd_SyncedDependentReplicationDriver();
     _SyncedOwningEntityDriver = InOwningEntityDriver;
+}
+
+auto
+    UCk_Fragment_EntityReplicationDriver_Rep::
+    DoTryAdd_SyncedDependentOf(
+        UCk_Fragment_EntityReplicationDriver_Rep* InOwningEntityDriver)
+    -> void
+{
+    if (_SyncedOwningEntityDriver.Get() == InOwningEntityDriver)
+    { return; }
+
+    DoAdd_SyncedDependentOf(InOwningEntityDriver);
 }
 
 auto
@@ -807,6 +819,11 @@ auto
     }
 
     DoUnpark();
+
+    // A re-created owner driver (back in relevancy) expects this child again; a still-constructing child counts itself when it finishes
+    if (OwningEntityDriver != this && DoGet_IsDependentOfOwningEntityDriver()
+        && NOT _AssociatedEntity.Has<ck::FTag_EntityReplicationDriver_AwaitingConstruction>())
+    { DoTryAdd_SyncedDependentOf(OwningEntityDriver); }
 
     const auto NewLifetimeOwner = OwningEntityDriver == this
         ? UCk_Utils_EntityLifetime_UE::Get_TransientEntity(_AssociatedEntity)
