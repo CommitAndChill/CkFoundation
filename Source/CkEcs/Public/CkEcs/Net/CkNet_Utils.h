@@ -110,6 +110,26 @@ public:
         const FCk_Handle& InHandle);
 
 public:
+    static auto
+    Request_PinReplicationHost(
+        FCk_Handle& InEntity,
+        AActor* InHostActor) -> void;
+
+    [[nodiscard]]
+    static auto
+    TryGet_ReplicationHostActor(
+        const FCk_Handle& InEntity) -> AActor*;
+
+private:
+    static auto
+    TryGet_ReplicationHostEntity(
+        const FCk_Handle& InEntity) -> FCk_Handle;
+
+    static auto
+    Get_ReplicationHostActor_OfHostEntity(
+        const FCk_Handle& InHostEntity) -> AActor*;
+
+public:
     UFUNCTION(BlueprintPure,
               Category = "Ck|Utils|Net",
               DisplayName = "[Ck] Get Is Actor Locally Controlled",
@@ -406,20 +426,19 @@ auto
     if (InHandle.Has<TObjectPtr<T_ReplicatedFragment>>())
     { return ECk_AddedOrNot::AlreadyExists; }
 
-    const auto BridgedEntity = UCk_Utils_EntityBridge_UE::TryGet_BridgedEntity_InOwnershipChain(InHandle);
+    const auto HostEntity = TryGet_ReplicationHostEntity(InHandle);
 
-    if (ck::Is_NOT_Valid(BridgedEntity))
+    if (ck::Is_NOT_Valid(HostEntity))
     { return ECk_AddedOrNot::NotAdded; }
 
-    const auto& BasicDetails   = UCk_Utils_EntityBridge_UE::Get_BasicDetails(BridgedEntity);
-    const auto& BridgedActor   = BasicDetails.Get_Actor().Get();
-    const auto& OutermostActor = UCk_Utils_Actor_UE::Get_OutermostActor_RemoteAuthority(BridgedActor);
+    const auto OutermostActor = Get_ReplicationHostActor_OfHostEntity(HostEntity);
 
     CK_ENSURE_IF_NOT(ck::IsValid(OutermostActor),
         TEXT("Unable to add ReplicatedFragment [{}] for Entity [{}]. We require an Entity with an Actor in the Outer chain that has remote "
             "authority (is Replicated) to be able to add replicated fragments. During this search, we found the Entity [{}] bridged to Actor [{}] "
-            "that does NOT have remote authority, nor does any owning Actor in the ownership chain. Does this Entity even require replication?"),
-        ck::Get_RuntimeTypeToString<T_ReplicatedFragment>(), InHandle, BridgedEntity, BridgedActor)
+            "that does NOT have remote authority, nor does any owning Actor in the ownership chain, and no Entity up to it pins a live "
+            "replication host. Does this Entity even require replication?"),
+        ck::Get_RuntimeTypeToString<T_ReplicatedFragment>(), InHandle, HostEntity, UCk_Utils_EntityBridge_UE::TryGet_Actor(HostEntity))
     { return ECk_AddedOrNot::NotAdded; }
 
     auto ReplicatedFragment_Object = [&]()

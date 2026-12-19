@@ -1082,6 +1082,53 @@ namespace ck::entity_relay
 
 // --------------------------------------------------------------------------------------------------------------------
 
+namespace ck::replication_host
+{
+    auto
+        Get_Provider()
+        -> FProvider&
+    {
+        static FProvider Provider;
+        return Provider;
+    }
+
+    auto
+        Register(
+            FProvider InProvider)
+        -> void
+    {
+        CK_ENSURE_IF_NOT(static_cast<bool>(InProvider), TEXT("Cannot register an empty replication host provider"))
+        { return; }
+
+        CK_ENSURE_IF_NOT(NOT static_cast<bool>(Get_Provider()),
+            TEXT("A replication host provider is already registered; the first one is kept"))
+        { return; }
+
+        Get_Provider() = MoveTemp(InProvider);
+    }
+
+    auto
+        Unregister()
+        -> void
+    {
+        Get_Provider().Reset();
+    }
+
+    auto
+        TryGet_ProvidedHost(
+            const FCk_Handle& InOwner,
+            const TArray<FCk_EntityReplicationDriver_Spec>& InSpecs)
+        -> AActor*
+    {
+        if (NOT static_cast<bool>(Get_Provider()))
+        { return {}; }
+
+        return Get_Provider()(InOwner, InSpecs);
+    }
+}
+
+// --------------------------------------------------------------------------------------------------------------------
+
 auto
     UCk_Fragment_EntityReplicationDriver_Rep::
     Multicast_RelayToEntity_Implementation(

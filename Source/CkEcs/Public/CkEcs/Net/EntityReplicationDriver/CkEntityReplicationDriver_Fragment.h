@@ -147,6 +147,27 @@ namespace ck::entity_relay
 
 // --------------------------------------------------------------------------------------------------------------------
 
+// Asked by Request_TryBuildAndReplicate on the host before a definition-built entity gets its ReplicationDriver. A
+// non-null Actor is pinned as the entity's replication host; null keeps the owner-derived host. One provider.
+namespace ck::replication_host
+{
+    using FProvider = TFunction<AActor*(const FCk_Handle& InOwner, const TArray<FCk_EntityReplicationDriver_Spec>& InSpecs)>;
+
+    CKECS_API auto
+    Register(
+        FProvider InProvider) -> void;
+
+    CKECS_API auto
+    Unregister() -> void;
+
+    CKECS_API auto
+    TryGet_ProvidedHost(
+        const FCk_Handle& InOwner,
+        const TArray<FCk_EntityReplicationDriver_Spec>& InSpecs) -> AActor*;
+}
+
+// --------------------------------------------------------------------------------------------------------------------
+
 // EntityScript replication pipeline (server spawn -> driver -> client OnRep -> FinishConstruction):
 // see the "EntityScript replication pipeline" section of CkEcs/CLAUDE.md.
 
