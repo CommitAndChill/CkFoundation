@@ -83,6 +83,102 @@ auto
 
 auto
     UCk_Utils_Net_UE::
+    Request_PinReplicationHost(
+        FCk_Handle& InEntity,
+        AActor* InHostActor)
+    -> void
+{
+    CK_ENSURE_IF_NOT(ck::IsValid(InEntity),
+        TEXT("Unable to pin replication host [{}] on invalid Entity [{}]"), InHostActor, InEntity)
+    { return; }
+
+    CK_ENSURE_IF_NOT(Get_IsEntityNetMode_Host(InEntity),
+        TEXT("Unable to pin replication host [{}] on Entity [{}]: only the host creates replicated objects"), InHostActor, InEntity)
+    { return; }
+
+    CK_ENSURE_IF_NOT(ck::IsValid(InHostActor),
+        TEXT("Unable to pin an invalid replication host Actor on Entity [{}]"), InEntity)
+    { return; }
+
+    CK_ENSURE_IF_NOT(InHostActor->HasAuthority(),
+        TEXT("Unable to pin replication host [{}] on Entity [{}]: the Actor has no authority on this machine"), InHostActor, InEntity)
+    { return; }
+
+    CK_ENSURE_IF_NOT(InHostActor->GetIsReplicated(),
+        TEXT("Unable to pin replication host [{}] on Entity [{}]: the Actor does not replicate"), InHostActor, InEntity)
+    { return; }
+
+    CK_ENSURE_IF_NOT(NOT InEntity.Has<TObjectPtr<UCk_Fragment_EntityReplicationDriver_Rep>>(),
+        TEXT("Unable to pin replication host [{}] on Entity [{}]: it already has a ReplicationDriver, whose host never moves"),
+        InHostActor, InEntity)
+    { return; }
+
+    CK_ENSURE_IF_NOT(NOT InEntity.Has<ck::FFragment_ReplicationHost>(),
+        TEXT("Unable to pin replication host [{}] on Entity [{}]: it already pins [{}]"),
+        InHostActor, InEntity, InEntity.Get<ck::FFragment_ReplicationHost>().Get_HostActor())
+    { return; }
+
+    InEntity.Add<ck::FFragment_ReplicationHost>(InHostActor);
+}
+
+auto
+    UCk_Utils_Net_UE::
+    TryGet_ReplicationHostActor(
+        const FCk_Handle& InEntity)
+    -> AActor*
+{
+    const auto HostEntity = TryGet_ReplicationHostEntity(InEntity);
+
+    if (ck::Is_NOT_Valid(HostEntity))
+    { return {}; }
+
+    return Get_ReplicationHostActor_OfHostEntity(HostEntity);
+}
+
+auto
+    UCk_Utils_Net_UE::
+    TryGet_ReplicationHostEntity(
+        const FCk_Handle& InEntity)
+    -> FCk_Handle
+{
+    return UCk_Utils_EntityLifetime_UE::Get_EntityInOwnershipChain_If(InEntity,
+    [](const FCk_Handle& InCandidate)
+    {
+        if (InCandidate.Has<ck::FFragment_ReplicationHost>())
+        {
+            CK_ENSURE_IF_NOT(ck::IsValid(InCandidate.Get<ck::FFragment_ReplicationHost>().Get_HostActor()),
+                TEXT("Entity [{}] pins a replication host Actor that is gone; resolving its host from its entity bridge or "
+                    "further up its ownership chain"), InCandidate)
+            { return UCk_Utils_EntityBridge_UE::Has(InCandidate); }
+
+            return true;
+        }
+
+        return UCk_Utils_EntityBridge_UE::Has(InCandidate);
+    });
+}
+
+auto
+    UCk_Utils_Net_UE::
+    Get_ReplicationHostActor_OfHostEntity(
+        const FCk_Handle& InHostEntity)
+    -> AActor*
+{
+    if (InHostEntity.Has<ck::FFragment_ReplicationHost>())
+    {
+        if (const auto& HostActor = InHostEntity.Get<ck::FFragment_ReplicationHost>().Get_HostActor();
+            ck::IsValid(HostActor))
+        { return HostActor.Get(); }
+    }
+
+    const auto& BasicDetails = UCk_Utils_EntityBridge_UE::Get_BasicDetails(InHostEntity);
+    const auto& BridgedActor = BasicDetails.Get_Actor().Get();
+
+    return UCk_Utils_Actor_UE::Get_OutermostActor_RemoteAuthority(BridgedActor);
+}
+
+auto
+    UCk_Utils_Net_UE::
     Get_IsActorLocallyControlled(
         AActor* InActor)
     -> ECk_Utils_Net_IsLocallyControlled_Result

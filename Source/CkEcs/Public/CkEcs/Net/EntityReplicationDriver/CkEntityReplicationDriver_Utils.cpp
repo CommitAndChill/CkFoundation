@@ -68,6 +68,28 @@ namespace ck_entity_replication_driver_utils
     }
 
     auto
+        TryPin_ProvidedReplicationHost(
+            const FCk_Handle& InOwner,
+            FCk_Handle& InNewEntity,
+            const TArray<FCk_EntityReplicationDriver_Spec>& InConstructionInfos)
+        -> void
+    {
+        auto* ProvidedHost = ck::replication_host::TryGet_ProvidedHost(InOwner, InConstructionInfos);
+
+        if (ck::Is_NOT_Valid(ProvidedHost, ck::IsValid_Policy_NullptrOnly{}))
+        { return; }
+
+        const auto* OwnerWorld = UCk_Utils_EntityLifetime_UE::Get_WorldForEntity(InOwner);
+
+        CK_ENSURE_IF_NOT(ProvidedHost->GetWorld() == OwnerWorld,
+            TEXT("Replication host provider returned Actor [{}] of World [{}] for owner [{}] of World [{}]; Entity [{}] keeps "
+                "its owner-derived host"), ProvidedHost, ProvidedHost->GetWorld(), InOwner, OwnerWorld, InNewEntity)
+        { return; }
+
+        UCk_Utils_Net_UE::Request_PinReplicationHost(InNewEntity, ProvidedHost);
+    }
+
+    auto
         Get_IsInDestruction(
             const FCk_Handle& InHandle)
         -> bool
@@ -348,6 +370,10 @@ auto
     auto NewEntity = UCk_Utils_EntityLifetime_UE::Request_CreateEntity(InHandle, InFunc_OnCreateEntityBeforeBuild);
 
     UCk_Utils_Net_UE::Copy(InHandle, NewEntity);
+
+    if (EntityReplication != ECk_Replication::DoesNotReplicate)
+    { ck_entity_replication_driver_utils::TryPin_ProvidedReplicationHost(InHandle, NewEntity, ConstructionInfos); }
+
     TryAdd(NewEntity);
 
     // The tag marks the SYNCHRONOUS construction window: children composed inline by the scripts below get

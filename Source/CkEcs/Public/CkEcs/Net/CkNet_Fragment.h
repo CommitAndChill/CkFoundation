@@ -3,6 +3,10 @@
 #include "CkEcs/Net/CkNet_Fragment_Data.h"
 #include "CkEcs/Tag/CkTag.h"
 
+#include <UObject/WeakObjectPtrTemplates.h>
+
+class AActor;
+
 // --------------------------------------------------------------------------------------------------------------------
 
 namespace ck
@@ -27,6 +31,23 @@ namespace ck
 
     public:
         CK_DEFINE_CONSTRUCTORS(FFragment_Net_Params, _ConnectionSettings);
+    };
+
+    // --------------------------------------------------------------------------------------------------------------------
+
+    struct CKECS_API FFragment_ReplicationHost
+    {
+    public:
+        CK_GENERATED_BODY(FFragment_ReplicationHost);
+
+    private:
+        TWeakObjectPtr<AActor> _HostActor;
+
+    public:
+        CK_PROPERTY_GET(_HostActor);
+
+    public:
+        CK_DEFINE_CONSTRUCTORS(FFragment_ReplicationHost, _HostActor);
     };
 }
 
