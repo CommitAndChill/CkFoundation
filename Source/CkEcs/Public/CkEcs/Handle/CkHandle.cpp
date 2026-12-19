@@ -2,6 +2,7 @@
 
 #include "CkCore/Object/CkObject_Utils.h"
 
+#include "CkEcs/CkEcsLog.h"
 #include "CkEcs/EntityLifetime/CkEntityLifetime_Utils.h"
 #include "CkEcs/Fragments/ReplicatedObjects/CkReplicatedObjects_Utils.h"
 #include "CkEcs/Handle/CkHandle_Debugging.h"
@@ -869,11 +870,18 @@ namespace UE::Net
         { return; }
 
         auto AssociatedEntity = ThisReplicatedObject->Get_AssociatedEntity();
-        AssociatedEntity._ReplicationDriver = ThisReplicatedObject;
 
-        CK_ENSURE(ck::IsValid(AssociatedEntity),
-            TEXT("ReplicationDriver [{}] does NOT have a valid associated entity. It's possible that this is a bug in the ReplicationDriver"),
-            ThisReplicatedObject);
+        // The Entity was destroyed while this Handle was on its way.
+        if (ck::Is_NOT_Valid(AssociatedEntity))
+        {
+            ck::ecs::Log(TEXT("ReplicatedObject [{}] resolved after its Entity was destroyed here. The Handle that references it is empty"),
+                ThisReplicatedObject);
+
+            *InterpretedHandle = FCk_Handle{};
+            return;
+        }
+
+        AssociatedEntity._ReplicationDriver = ThisReplicatedObject;
 
         *InterpretedHandle = AssociatedEntity;
     }

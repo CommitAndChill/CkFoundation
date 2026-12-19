@@ -91,6 +91,7 @@ protected:
     virtual auto PostLink() -> void {};
 
 public:
+    // True once linked, and still true after the Entity is destroyed.
     auto
     Get_IsLinked() const -> bool;
 
