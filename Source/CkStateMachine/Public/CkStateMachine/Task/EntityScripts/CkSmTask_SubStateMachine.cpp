@@ -5,6 +5,7 @@
 #include "CkEcs/Snapshot/CkSnapshot_RestoreMarker.h" // FTag_Snapshot_SaveTransient
 #include "CkStateMachine/Net/CkStateMachine_NetContextUtils.h"
 #include "CkStateMachine/Net/CkStateMachine_RepData.h"
+#include "CkStateMachine/Net/CkStateMachine_Replication.h"
 #include "CkStateMachine/StateMachine/CkStateMachine_Fragment.h"
 #include "CkStateMachine/CkStateMachine_Log.h"
 #include "CkStateMachine/StateMachine/CkStateMachine_Utils.h"
@@ -207,6 +208,7 @@ auto
     }
 
     UCk_Utils_StateMachine_UE::Request_Start(_SubSmHandle, {});
+    ck::statemachine::Request_StashRelayedHistory(_SubSmHandle);
 
     ck::sm::Verbose(TEXT("[SubStateMachine] Started sub-SM with initial state [{}]"),
         _InitialStateClass->GetName());

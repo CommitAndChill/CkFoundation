@@ -11,6 +11,7 @@
 #include "CkStateMachine/Net/CkStateMachineRelay_Actor.h"
 #include "CkStateMachine/Net/CkStateMachine_NetContextUtils.h"
 #include "CkStateMachine/Net/CkStateMachine_RepData.h"
+#include "CkStateMachine/Net/CkStateMachine_Replication.h"
 #include "CkStateMachine/Net/CkStateMachine_TestSupport.h"
 #include "CkStateMachine/State/CkSmState_Utils.h"
 #include "CkStateMachine/State/EntityScripts/CkSmState_EntityScript.h"
@@ -727,10 +728,7 @@ namespace ck
                                 InHandle,
                                 [&](FCk_RepData_StateMachine_WithHistory& RepData) -> void
                                 {
-                                    auto& History = RepData.Get_History();
-                                    History.Add(Event);
-                                    if (History.Num() > FCk_RepData_StateMachine_WithHistory::RingSize)
-                                    { History.RemoveAt(0); }
+                                    ck::statemachine::Request_AppendToHistory(RepData.Get_History(), Event);
                                 });
                             break;
                         }
@@ -812,10 +810,7 @@ namespace ck
                                     Root,
                                     [&](FCk_RepData_StateMachine_WithHistory& RepData) -> void
                                     {
-                                        auto& History = RepData.Get_History();
-                                        History.Add(Event);
-                                        if (History.Num() > FCk_RepData_StateMachine_WithHistory::RingSize)
-                                        { History.RemoveAt(0); }
+                                        ck::statemachine::Request_AppendToHistory(RepData.Get_History(), Event);
                                     });
 
                                 ck::sm::Verbose(TEXT("[SubSmRelay] server republished sub-SM {} transition [{}] -> [{}] (seq [{}]) onto root [{}] WithHistory container"),
