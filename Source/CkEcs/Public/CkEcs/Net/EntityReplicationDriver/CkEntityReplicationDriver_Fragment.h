@@ -295,6 +295,10 @@ private:
         UCk_Fragment_EntityReplicationDriver_Rep* InOwningEntityDriver) -> void;
 
     auto
+    DoTryAdd_SyncedDependentOf(
+        UCk_Fragment_EntityReplicationDriver_Rep* InOwningEntityDriver) -> void;
+
+    auto
     DoCommit_Construction(
         ECk_EntityReplicationDriver_DataKind InDataKind) -> void;
 
