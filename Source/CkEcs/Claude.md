@@ -901,7 +901,10 @@ constructed state, `_ReplicationDataKind`) first reconciles its synced count, de
 if the flag is now clear or the published owner changed (including an A -> B -> A change coalesced on the wire), and
 then follows the published owner with `Request_TransferLifetimeOwner`; a null or not-yet-present owner is
 unresolved, never the world, and the entity keeps its owner. If the lowered expected count reaches a client before
-the child's rewrite, the previous owner's replication-complete can fire one dependent early.
+the child's rewrite, the previous owner's replication-complete can fire one dependent early. The re-parent path also
+counts a child that is still flagged dependent on an owner driver it is not yet counted on, so an owner whose driver
+was re-created (its host Actor returned to relevancy while a pinned child survived) still reaches replication-complete;
+all three counting sites share one idempotent add (`DoTryAdd_SyncedDependentOf`).
 
 A null owner at a driver's FIRST notify is an ordinary arrival order (the owner can be hosted on another root): the
 driver waits without constructing and relies on Iris notifying again when the reference maps. The first wait logs
@@ -920,6 +923,20 @@ after 10 s is reported once at `Warning` by `FProcessor_ReplicationDriver_Report
 `DeltaT`), naming the owner and why it is held, and keeps waiting; the same pass ensures and resumes a child whose
 owner committed without resuming it. Rows: the `OwnerCommitOrder` spec in CkTests. The ability notify shares the
 code and has no row.
+
+### Pinned replication host
+
+A driver is a subobject of one Actor, chosen when the driver is created, and it stays there when the entity later
+moves to another lifetime owner: destroying or culling that Actor takes the entity away from clients while the host
+keeps it. `UCk_Utils_Net_UE::Request_PinReplicationHost(Entity, Actor)`, called before the entity's driver exists,
+names the host Actor; the driver add resolves the nearest pin or bridged entity up the lifetime chain, so the entity's
+children land on the same Actor. `Request_TryBuildAndReplicate` asks one optional registered provider
+(`ck::replication_host::Register`, given the owner and the construction specs) for a host on the host machine and pins
+a non-null answer of the owner's World; no provider and no pin keep the owner-derived host. On a listen or dedicated
+server, `UCk_EcsWorld_Subsystem_UE` ensures once per destroyed Actor that still hosts registered drivers of live
+entities outside its own entity subtree, naming the count and the first entity and class: clients lose those entities
+while the host keeps them. Rows: `Ck.EntityLifetime.Net.DestroyHostActor_ForeignMemberEnsures` and the
+`PinnedDependentRecount` spec in CkTests.
 
 ### Messages on an entity's own driver (`ck::entity_relay`)
 
