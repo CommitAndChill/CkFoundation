@@ -118,7 +118,7 @@ auto
     Get_IsLinked() const
     -> bool
 {
-    return ck::IsValid(_AssociatedEntity);
+    return NOT _AssociatedEntity.Get_Entity().Get_IsTombstone();
 }
 
 // --------------------------------------------------------------------------------------------------------------------
