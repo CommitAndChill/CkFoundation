@@ -232,8 +232,7 @@ public:
         const FCk_Handle_StateMachine& InStateMachine) -> ck::statemachine::FSubSmAddress;
 
     // The live sub-SM at InAddress under InRoot's ACTIVE state tree. Returns an invalid handle when
-    // none matches — e.g. the hosting parent state isn't currently active, in which case the caller
-    // drops the event.
+    // none matches — e.g. the hosting parent state isn't currently active.
     static auto
     TryFind_ActiveSubSm_ByAddress(
         const FCk_Handle_StateMachine& InRoot,

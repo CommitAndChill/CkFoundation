@@ -5,10 +5,14 @@
 #include "CkStateMachine/CkStateMachine_Log.h"
 #include "CkStateMachine/Net/CkStateMachine_NetContextUtils.h"
 #include "CkStateMachine/Net/CkStateMachine_RepData.h"
+#include "CkStateMachine/State/CkSmState_Fragment.h"
 #include "CkStateMachine/State/EntityScripts/CkSmState_EntityScript.h"
 #include "CkStateMachine/StateMachine/CkStateMachine_Fragment.h"
 #include "CkStateMachine/StateMachine/CkStateMachine_Fragment_Data.h"
 #include "CkStateMachine/StateMachine/CkStateMachine_Utils.h"
+#include "CkStateMachine/Task/CkSmTask_Fragment.h"
+#include "CkStateMachine/Task/CkSmTask_Utils.h"
+#include "CkStateMachine/Task/EntityScripts/CkSmTask_SubStateMachine.h"
 
 #include "CkEcs/Net/CkNet_Utils.h"
 #include "CkEcs/Persistence/CkPersistenceHandlerRegistry.h"
@@ -161,6 +165,59 @@ namespace ck_state_machine_replication
         Sm_AppendNewerEvents(Queue, Events, LastApplied);
     }
 
+    // For an address the lookup missed: true when some level's hosting state is current here with every sub-SM task
+    // entered, and still no sub-SM holds that level's address. Nothing will build one, so its events never apply.
+    // False while a level stands in another state or is still entering its tasks: the sub-SM may yet be built.
+    auto
+    Get_IsSubSmMissing(
+        const FCk_Handle_StateMachine& InRoot,
+        const ck::statemachine::FSubSmAddress& InAddress) -> bool
+    {
+        auto Sm = InRoot;
+        auto Hierarchy = TArray<FGameplayTag>{};
+        auto Ordinals = TArray<uint8>{};
+
+        for (auto Level = 0; Level < InAddress.Get_Hierarchy().Num() && InAddress.Get_Ordinals().IsValidIndex(Level); ++Level)
+        {
+            Hierarchy.Add(InAddress.Get_Hierarchy()[Level]);
+            Ordinals.Add(InAddress.Get_Ordinals()[Level]);
+
+            const auto State = UCk_Utils_StateMachine_UE::Get_CurrentStateHandle(Sm);
+            if (ck::Is_NOT_Valid(State)
+                || NOT State.Has_All<ck::FTag_SmState_Active, ck::FFragment_SmState_Hierarchy>()
+                || State.Has<ck::FTag_SmState_PendingExit>()
+                || State.Get<ck::FFragment_SmState_Hierarchy>().Get_Hierarchy() != Hierarchy)
+            { return false; }
+
+            auto AreTasksEntered = true;
+            UCk_Utils_StateMachine_UE::RecordOfSmTasks_Utils::ForEach_ValidEntry(State,
+            [&](FCk_Handle_SmTask InTask) -> ECk_Record_ForEachIterationResult
+            {
+                const auto TaskClass = UCk_Utils_SmTask_UE::Get_ScriptClass(InTask);
+                if (ck::Is_NOT_Valid(TaskClass) || NOT TaskClass->IsChildOf(UCk_SmTask_SubStateMachine::StaticClass()))
+                { return ECk_Record_ForEachIterationResult::Continue; }
+
+                // A task that refused to build its sub-SM has a result and is never Active.
+                if (InTask.Has<ck::FTag_SmTask_Active>()
+                    || UCk_Utils_SmTask_UE::Get_LastResult(InTask) != ECk_SmTaskResult::Running)
+                { return ECk_Record_ForEachIterationResult::Continue; }
+
+                AreTasksEntered = false;
+                return ECk_Record_ForEachIterationResult::Break;
+            });
+
+            if (NOT AreTasksEntered)
+            { return false; }
+
+            Sm = UCk_Utils_StateMachine_UE::TryFind_ActiveSubSm_ByAddress(InRoot,
+                ck::statemachine::FSubSmAddress::Make(Hierarchy, Ordinals));
+            if (ck::Is_NOT_Valid(Sm))
+            { return true; }
+        }
+
+        return false;
+    }
+
     // Leg-2 receive dispatch. The root's container carries a MIX of root-level events (empty
     // address) and sub-SM events relayed through the root, each in its OWN seq space.
     // Partitioning per address is load-bearing: a shared seq space corrupts the dedup watermark and
@@ -215,9 +272,16 @@ namespace ck_state_machine_replication
             auto TargetSubSm = UCk_Utils_StateMachine_UE::TryFind_ActiveSubSm_ByAddress(RootHandle, Bucket.Address);
             if (ck::Is_NOT_Valid(TargetSubSm))
             {
-                // The hosting parent state isn't active on this machine. A true parent-then-child race
-                // (stash-and-defer) is NOT handled — log + drop beats landing on the wrong SM.
-                ck::sm::Warning(TEXT("WithHistory Apply: sub-SM {} (depth [{}]) not active under root [{}]; dropping [{}] relayed event(s)"),
+                if (Get_IsSubSmMissing(RootHandle, Bucket.Address))
+                {
+                    ck::sm::Warning(TEXT("WithHistory Apply: sub-SM {} (depth [{}]) not active under root [{}] although its hosting state is current here; [{}] relayed event(s) cannot be applied"),
+                        Bucket.Address.ToString(), Bucket.Address.Get_Hierarchy().Num(), RootEntity, Bucket.Events.Num());
+                    continue;
+                }
+
+                // The hosting parent state isn't active on this machine. The events stay in the root's ring, and the
+                // sub-SM reads them from there when it is built (Request_StashRelayedHistory).
+                ck::sm::Verbose(TEXT("WithHistory Apply: sub-SM {} (depth [{}]) not active under root [{}]; [{}] relayed event(s) wait in the ring"),
                     Bucket.Address.ToString(), Bucket.Address.Get_Hierarchy().Num(), RootEntity, Bucket.Events.Num());
                 continue;
             }
@@ -424,6 +488,81 @@ namespace ck_state_machine_replication
 
     // Unity-build safety: module-prefixed so a same-named global in another .cpp can't collide.
     static FCk_StateMachineRepHandlerRegistrar GCkStateMachineRepHandlerRegistrar;
+}
+
+// --------------------------------------------------------------------------------------------------------------------
+
+namespace ck::statemachine
+{
+    auto
+        Request_AppendToHistory(
+            TArray<FCk_Sm_TransitionEvent>& InHistory,
+            const FCk_Sm_TransitionEvent& InEvent)
+        -> void
+    {
+        InHistory.Add(InEvent);
+
+        if (InHistory.Num() <= FCk_RepData_StateMachine_WithHistory::RingSize)
+        { return; }
+
+        auto Addresses = TArray<FSubSmAddress>{};
+        Addresses.Reserve(InHistory.Num());
+        for (const auto& Event : InHistory)
+        { Addresses.Add(FSubSmAddress::Make(Event)); }
+
+        while (InHistory.Num() > FCk_RepData_StateMachine_WithHistory::RingSize)
+        {
+            auto EvictIndex = 0;
+            while (EvictIndex < Addresses.Num() && Addresses.FindLast(Addresses[EvictIndex]) == EvictIndex)
+            { ++EvictIndex; }
+
+            // Every event is the newest at its address: the ring grows, bounded by the number of addresses.
+            if (EvictIndex == Addresses.Num())
+            { return; }
+
+            InHistory.RemoveAt(EvictIndex);
+            Addresses.RemoveAt(EvictIndex);
+        }
+    }
+
+    auto
+        Request_StashRelayedHistory(
+            const FCk_Handle_StateMachine& InSubSm)
+        -> void
+    {
+        if (NOT InSubSm.Has<ck::FFragment_Sm_NetIdentity>())
+        { return; }
+
+        const auto& NetIdentity = InSubSm.Get<ck::FFragment_Sm_NetIdentity>();
+        if (NetIdentity.Get_NetContext() != ECk_Sm_NetContext::NonOwningClient ||
+            NetIdentity.Get_EffectiveAuthority() != ECk_Sm_AuthorityModel::OwningClientAuthoritative)
+        { return; }
+
+        const auto Address = UCk_Utils_StateMachine_UE::Get_SubSmAddress(InSubSm);
+        if (Address.Get_IsRoot())
+        { return; }
+
+        const auto* RepData = UCk_Utils_Net_UE::TryGetContainerFragmentData<FCk_RepData_StateMachine_WithHistory>(
+            UCk_Utils_StateMachine_UE::Get_RootStateMachine(InSubSm));
+        if (RepData == nullptr)
+        { return; }
+
+        const auto Relayed = RepData->Get_History().FilterByPredicate([&](const FCk_Sm_TransitionEvent& InEvent) -> bool
+        { return FSubSmAddress::Make(InEvent) == Address; });
+
+        auto SubSmEntity = FCk_Handle{InSubSm};
+        const auto ToApply = ck_state_machine_replication::Sm_DetectAndHandleLaggedOut_WithHistory(SubSmEntity, Relayed);
+        if (ToApply.IsEmpty())
+        { return; }
+
+        // Always the stash, never the replay queue: the queue is drained even before this sub-SM has started, and
+        // a transition committed then is discarded.
+        auto& Stash = SubSmEntity.AddOrGet<ck::FFragment_Sm_PendingReplicationEntries>().Get_StashedEntries();
+        ck_state_machine_replication::Sm_AppendNewerEvents(Stash, ToApply, 0);
+
+        ck::sm::Verbose(TEXT("[SubSmRelay] sub-SM {} read [{}] event(s) from its root's ring when built"),
+            Address.ToString(), ToApply.Num());
+    }
 }
 
 // --------------------------------------------------------------------------------------------------------------------
