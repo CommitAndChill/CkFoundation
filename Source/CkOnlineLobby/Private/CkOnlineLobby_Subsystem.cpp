@@ -862,6 +862,20 @@ auto UCk_OnlineLobby_Subsystem_UE::Get_CommandLineLobbyId() const -> FString
     return Get_IsValidLobbyId(Id) ? Id : FString{};
 }
 
+auto UCk_OnlineLobby_Subsystem_UE::Get_SteamBetaBranch() const -> FString
+{
+#if CK_WITH_STEAM_LOBBY
+    const_cast<UCk_OnlineLobby_Subsystem_UE*>(this)->DoTryInitializeNative();
+    if (_Released || NOT _Native || NOT SteamApps())
+    { return {}; }
+    char Name[128] = {};
+    SteamApps()->GetCurrentBetaName(Name, UE_ARRAY_COUNT(Name));
+    return FString{UTF8_TO_TCHAR(Name)};
+#else
+    return {};
+#endif
+}
+
 #if WITH_DEV_AUTOMATION_TESTS
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCk_OnlineLobby_InvalidInput,
     "Ck.Online.Lobby.InvalidInput", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

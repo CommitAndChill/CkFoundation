@@ -81,6 +81,9 @@ public:
     bool Get_IsValidLobbyId(const FString& InLobbyId) const;
     UFUNCTION(BlueprintPure, Category = "Ck|Online|Lobby")
     FString Get_CommandLineLobbyId() const;
+    // The Steam beta branch this install runs from; "public" on the default branch, empty without Steam.
+    UFUNCTION(BlueprintPure, Category = "Ck|Online|Lobby")
+    FString Get_SteamBetaBranch() const;
 
 private:
     friend struct FCk_OnlineLobby_Native;
