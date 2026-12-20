@@ -84,6 +84,9 @@ public:
     // The Steam beta branch this install runs from; "public" on the default branch, empty without Steam.
     UFUNCTION(BlueprintPure, Category = "Ck|Online|Lobby")
     FString Get_SteamBetaBranch() const;
+    // The Steam app this process runs as; 0 without Steam.
+    UFUNCTION(BlueprintPure, Category = "Ck|Online|Lobby")
+    int32 Get_SteamAppId() const;
 
 private:
     friend struct FCk_OnlineLobby_Native;
