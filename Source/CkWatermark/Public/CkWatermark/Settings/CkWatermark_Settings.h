@@ -354,6 +354,16 @@ private:
               meta = (AllowPrivateAccess = true))
     FLinearColor _Watermark_CustomField_DefaultValueColor = FLinearColor(1.f, 1.f, 1.f, 1.f);
 
+    // ---- Headline ------------------------------------------------------------
+    // Font size of the headline line shown above the custom field; hidden unless populated.
+    UPROPERTY(Config, EditAnywhere, Category = "Watermark|Headline",
+              meta = (AllowPrivateAccess = true, ClampMin = 4, ClampMax = 72))
+    int32 _Watermark_Headline_FontSize = 18;
+
+    UPROPERTY(Config, EditAnywhere, Category = "Watermark|Headline",
+              meta = (AllowPrivateAccess = true))
+    FLinearColor _Watermark_Headline_Color = FLinearColor(1.f, 0.62f, 0.1f, 1.f);
+
     // ---- Widget Setup --------------------------------------------------------
     // Default display policy in Shipping builds when no -CkWatermark argument is provided.
     // Minimal or Regular shows the watermark in shipping; Hidden disables it.
@@ -508,6 +518,8 @@ public:
     CK_PROPERTY_GET(_Watermark_MinPolicy_CustomField);
     CK_PROPERTY_GET(_Watermark_CustomField_DefaultKeyColor);
     CK_PROPERTY_GET(_Watermark_CustomField_DefaultValueColor);
+    CK_PROPERTY_GET(_Watermark_Headline_FontSize);
+    CK_PROPERTY_GET(_Watermark_Headline_Color);
 };
 
 // --------------------------------------------------------------------------------------------------------------------
@@ -601,6 +613,8 @@ public:
     static ECk_Watermark_DisplayPolicy Get_Watermark_MinPolicy_CustomField();
     static FLinearColor Get_Watermark_CustomField_DefaultKeyColor();
     static FLinearColor Get_Watermark_CustomField_DefaultValueColor();
+    static int32        Get_Watermark_Headline_FontSize();
+    static FLinearColor Get_Watermark_Headline_Color();
 };
 
 // --------------------------------------------------------------------------------------------------------------------

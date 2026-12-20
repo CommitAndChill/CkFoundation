@@ -79,6 +79,19 @@ public:
     auto Get_CustomFieldKeyColorOverride()   const -> const TOptional<FSlateColor>&;
     auto Get_CustomFieldValueColorOverride() const -> const TOptional<FSlateColor>&;
 
+    // ---- Headline API (Blueprint) -------------------------------------------------
+    // A larger line above the custom field, e.g. to mark a playtest build; hidden unless populated.
+
+    UFUNCTION(BlueprintCallable, Category = "Watermark|Headline",
+              meta = (DisplayName = "[Ck][Watermark] Set Headline"))
+    void SetHeadline(const FText& InHeadline);
+
+    UFUNCTION(BlueprintCallable, Category = "Watermark|Headline",
+              meta = (DisplayName = "[Ck][Watermark] Clear Headline"))
+    void ClearHeadline();
+
+    auto Get_Headline() const -> const FText&;
+
     // ---- Static Custom Field convenience helpers ---------------------------------
 
     UFUNCTION(BlueprintCallable, Category = "Watermark|Custom Field",
@@ -111,6 +124,9 @@ private:
     bool  _bCustomFieldSet = false;
     TOptional<FSlateColor> _CustomFieldKeyColorOverride;
     TOptional<FSlateColor> _CustomFieldValueColorOverride;
+
+    // ---- Headline state -----------------------------------------------------------
+    FText _Headline;
 };
 
 // --------------------------------------------------------------------------------------------------------------------

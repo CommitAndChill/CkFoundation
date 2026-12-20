@@ -579,4 +579,20 @@ auto
     return GetDefault<UCk_Watermark_ProjectSettings_UE>()->Get_Watermark_CustomField_DefaultValueColor();
 }
 
+auto
+    UCk_Utils_Watermark_ProjectSettings_UE::
+    Get_Watermark_Headline_FontSize()
+    -> int32
+{
+    return GetDefault<UCk_Watermark_ProjectSettings_UE>()->Get_Watermark_Headline_FontSize();
+}
+
+auto
+    UCk_Utils_Watermark_ProjectSettings_UE::
+    Get_Watermark_Headline_Color()
+    -> FLinearColor
+{
+    return GetDefault<UCk_Watermark_ProjectSettings_UE>()->Get_Watermark_Headline_Color();
+}
+
 // --------------------------------------------------------------------------------------------------------------------

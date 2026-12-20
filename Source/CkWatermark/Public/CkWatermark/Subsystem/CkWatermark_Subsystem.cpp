@@ -454,6 +454,31 @@ auto
 
 auto
     UCk_Watermark_Subsystem_UE::
+    SetHeadline(
+        const FText& InHeadline)
+    -> void
+{
+    _Headline = InHeadline;
+}
+
+auto
+    UCk_Watermark_Subsystem_UE::
+    ClearHeadline()
+    -> void
+{
+    _Headline = FText::GetEmpty();
+}
+
+auto
+    UCk_Watermark_Subsystem_UE::
+    Get_Headline() const
+    -> const FText&
+{
+    return _Headline;
+}
+
+auto
+    UCk_Watermark_Subsystem_UE::
     Get_CustomFieldKey() const
     -> const FText&
 {

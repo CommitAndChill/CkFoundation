@@ -665,6 +665,31 @@ auto
         CustomFieldRow.Add(MoveTemp(CustomEntry));
     }
 
+    const TAttribute<FSlateFontInfo> HeadlineFont = MakeFont("Bold", UCk_Utils_Watermark_ProjectSettings_UE::Get_Watermark_Headline_FontSize());
+    TAttribute<FText>       HeadlineText;
+    TAttribute<EVisibility> VisHeadline;
+    {
+        TWeakObjectPtr<const UCkWatermark_Panel_UWidget_UE> WeakSelf(this);
+
+        auto GetHeadline = [WeakSelf]() -> FText
+        {
+            if (!WeakSelf.IsValid())
+            { return FText::GetEmpty(); }
+            const auto* LP  = WeakSelf->GetTypedOuter<ULocalPlayer>();
+            const auto* Sub = LP ? LP->GetSubsystem<UCk_Watermark_Subsystem_UE>() : nullptr;
+            return Sub ? Sub->Get_Headline() : FText::GetEmpty();
+        };
+
+        HeadlineText = TAttribute<FText>::CreateWeakLambda(this, GetHeadline);
+        VisHeadline  = TAttribute<EVisibility>::CreateWeakLambda(this,
+            [this, GetHeadline]() -> EVisibility
+            {
+                return (_CurrentDisplayPolicy != ECk_Watermark_DisplayPolicy::Hidden && !GetHeadline().IsEmpty())
+                    ? EVisibility::SelfHitTestInvisible
+                    : EVisibility::Collapsed;
+            });
+    }
+
     TSharedRef<SVerticalBox> InfoGroupBox = SNew(SVerticalBox)
 
         + SVerticalBox::Slot()
@@ -716,6 +741,19 @@ auto
             .ShadowOffset(ShadowOffsetAttr)
             .ShadowColorAndOpacity(ShadowColorAttr)
             .Visibility(VisBuildInfoRow)
+        ]
+
+        + SVerticalBox::Slot()
+        .AutoHeight()
+        .Padding(0.f, RowVPad)
+        [
+            SNew(STextBlock)
+            .Text(HeadlineText)
+            .Font(HeadlineFont)
+            .ColorAndOpacity(FSlateColor(UCk_Utils_Watermark_ProjectSettings_UE::Get_Watermark_Headline_Color()))
+            .ShadowOffset(ShadowOffsetAttr)
+            .ShadowColorAndOpacity(ShadowColorAttr)
+            .Visibility(VisHeadline)
         ]
 
         + SVerticalBox::Slot()
