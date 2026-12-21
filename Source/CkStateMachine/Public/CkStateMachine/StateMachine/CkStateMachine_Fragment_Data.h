@@ -292,6 +292,18 @@ public:
 // --------------------------------------------------------------------------------------------------------------------
 
 USTRUCT(BlueprintType)
+struct CKSTATEMACHINE_API FCk_Request_Sm_ReleaseOwningClient : public FCk_Request_Base
+{
+    GENERATED_BODY()
+
+public:
+    CK_GENERATED_BODY(FCk_Request_Sm_ReleaseOwningClient);
+    CK_REQUEST_DEFINE_DEBUG_NAME(FCk_Request_Sm_ReleaseOwningClient);
+};
+
+// --------------------------------------------------------------------------------------------------------------------
+
+USTRUCT(BlueprintType)
 struct CKSTATEMACHINE_API FCk_Request_Sm_Transition : public FCk_Request_Base
 {
     GENERATED_BODY()

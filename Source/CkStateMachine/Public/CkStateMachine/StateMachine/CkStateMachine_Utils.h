@@ -82,6 +82,18 @@ public:
         UPARAM(ref) FCk_Handle_StateMachine& InStateMachine,
         const FCk_Delegate_Request_OnCompleted& InDelegate);
 
+    // Server only, on a replicated root whose owning client has left (its actor has no connection): stops the SM
+    // with its exits run, publishes Stopped with an empty history, and forgets the client's relayed stream, so the
+    // next owning client starts it fresh.
+    UFUNCTION(BlueprintCallable,
+        Category = "Ck|StateMachine",
+        DisplayName = "[Ck][SM] Request Release Owning Client",
+        meta = (AutoCreateRefTerm = "InDelegate"))
+    static FCk_Handle_StateMachine
+    Request_ReleaseOwningClient(
+        UPARAM(ref) FCk_Handle_StateMachine& InStateMachine,
+        const FCk_Delegate_Request_OnCompleted& InDelegate);
+
     UFUNCTION(BlueprintCallable,
         Category = "Ck|StateMachine",
         DisplayName = "[Ck][SM] Request Pause",

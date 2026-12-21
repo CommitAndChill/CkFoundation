@@ -96,6 +96,7 @@ namespace ck
 
         friend class FProcessor_Sm_CommitPendingTransition;
         friend class FProcessor_Sm_FirstSyncInitialState;
+        friend class FProcessor_Sm_ExitOnMirroredStop;
 
     public:
         using TProcessor::TProcessor;
@@ -155,6 +156,14 @@ namespace ck
             FFragment_Sm& InSm,
             const FCk_Request_Sm_AddOverrideState& InRequest) -> ECk_Request_OperationResult;
 
+        // Server only, on a replicated root whose owning actor has no connection; refused with an ensure anywhere else.
+        static auto
+        DoHandleRequest(
+            HandleType InHandle,
+            const FFragment_Sm_Params& InParams,
+            FFragment_Sm& InSm,
+            const FCk_Request_Sm_ReleaseOwningClient& InRequest) -> ECk_Request_OperationResult;
+
     private:
         static auto
         DoEnterState(
@@ -169,6 +178,13 @@ namespace ck
             HandleType InSmHandle,
             FFragment_Sm& InSm,
             bool InScheduleDestroy = true) -> void;
+
+        // What a stop does to the graph on every machine: the current state exits and any transition still in
+        // flight is discarded.
+        static auto
+        DoExitForStop(
+            HandleType InSmHandle,
+            FFragment_Sm& InSm) -> void;
     };
 
     // --------------------------------------------------------------------------------------------------------------------
@@ -201,6 +217,39 @@ namespace ck
 
     class FProcessor_Sm_CommitPendingTransition;
     class FProcessor_Sm_ApplyReplicatedHistory;
+    class FProcessor_Sm_FirstSyncInitialState;
+
+    // --------------------------------------------------------------------------------------------------------------------
+    // A machine that learns the SM stopped (rep, relay, stash drain) exits its current state as the authority's Stop
+    // did; otherwise it would stand in that state while Stopped and, after a restart, drop the authority's next event.
+    // Triggered by the tag alone, whatever the status now: a Stop and a Start can land in one frame. Runs before the
+    // first sync so a restart re-enters the initial state.
+
+    class CKSTATEMACHINE_API FProcessor_Sm_ExitOnMirroredStop : public ck_exp::TProcessor<
+        FProcessor_Sm_ExitOnMirroredStop,
+        FCk_Handle_StateMachine,
+        TReadWrite<FFragment_Sm>,
+        FTag_Sm_NeedsStoppedExit,
+        CK_IGNORE_PENDING_KILL>
+    {
+    public:
+        using Group         = FGroup_Gameplay_AI;
+        using RunAfter      = TDepList<FProcessor_Sm_FlushPendingReplication_Drain>;
+        using RunBefore     = TDepList<FProcessor_Sm_FirstSyncInitialState>;
+        using MarkedDirtyBy = FTag_Sm_NeedsStoppedExit;
+        using LocalSettleAfter = FGroup_Gameplay_Script;
+        static constexpr auto LocalSettleTrigger = true;
+
+    public:
+        using TProcessor::TProcessor;
+
+    public:
+        auto
+        ForEachEntity(
+            TimeType InDeltaT,
+            HandleType InHandle,
+            FFragment_Sm& InSm) const -> void;
+    };
 
     // --------------------------------------------------------------------------------------------------------------------
     // FIRST-SYNC INITIAL STATE — a non-authority machine never runs Start, and the initial entry is

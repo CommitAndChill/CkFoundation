@@ -64,6 +64,10 @@ namespace ck
     // the locally-known initial state.
     CK_DEFINE_ECS_TAG(FTag_Sm_NeedsInitialStateEntry);
 
+    // One-shot trigger added by MirrorRunStatus when a machine learns the SM stopped. Consumed by
+    // FProcessor_Sm_ExitOnMirroredStop, which exits the current state as the authority's Stop did.
+    CK_DEFINE_ECS_TAG(FTag_Sm_NeedsStoppedExit);
+
     // --------------------------------------------------------------------------------------------------------------------
 
     // Carries the EntityScript class to attach to an SM child entity (Task/Condition) when the
@@ -222,7 +226,8 @@ namespace ck
             FCk_Request_Sm_Pause,
             FCk_Request_Sm_Resume,
             FCk_Request_Sm_Transition,
-            FCk_Request_Sm_AddOverrideState
+            FCk_Request_Sm_AddOverrideState,
+            FCk_Request_Sm_ReleaseOwningClient
         >;
 
     private:
