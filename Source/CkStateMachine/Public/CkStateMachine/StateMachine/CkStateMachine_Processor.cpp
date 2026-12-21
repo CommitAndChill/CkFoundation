@@ -204,7 +204,6 @@ namespace ck
             // completion waits forever. Failed rather than Failed_Cancelled: the owner is alive, the
             // request simply was not this machine's to process. Fired off a COPY with the queue
             // already detached, so a delegate is free to enqueue a fresh request from inside.
-            // A release is the server's to make once the owning client has left, so it is handled here.
             InHandle.CopyAndRemove(InRequests, [&](FFragment_Sm_Requests& InRequestsCopy)
             {
                 algo::ForEachRequest(InRequestsCopy._Requests, Visitor(
@@ -466,8 +465,6 @@ namespace ck
         InHandle.Try_Remove<FTag_Sm_NeedsStoppedExit>();
         InHandle.Try_Remove<FTag_Sm_NeedsInitialStateEntry>();
 
-        // One delivery carries the empty history and the Stopped status. The server's seq keeps counting: observers'
-        // watermarks track it.
         switch (InParams.Get_ReplicationModel())
         {
             case ECk_Sm_ReplicationModel::WithHistory:

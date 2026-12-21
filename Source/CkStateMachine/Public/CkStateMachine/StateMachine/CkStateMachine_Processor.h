@@ -156,7 +156,6 @@ namespace ck
             FFragment_Sm& InSm,
             const FCk_Request_Sm_AddOverrideState& InRequest) -> ECk_Request_OperationResult;
 
-        // Server only, on a replicated root whose owning actor has no connection; refused with an ensure anywhere else.
         static auto
         DoHandleRequest(
             HandleType InHandle,
@@ -179,8 +178,6 @@ namespace ck
             FFragment_Sm& InSm,
             bool InScheduleDestroy = true) -> void;
 
-        // What a stop does to the graph on every machine: the current state exits and any transition still in
-        // flight is discarded.
         static auto
         DoExitForStop(
             HandleType InSmHandle,
@@ -220,10 +217,6 @@ namespace ck
     class FProcessor_Sm_FirstSyncInitialState;
 
     // --------------------------------------------------------------------------------------------------------------------
-    // A machine that learns the SM stopped (rep, relay, stash drain) exits its current state as the authority's Stop
-    // did; otherwise it would stand in that state while Stopped and, after a restart, drop the authority's next event.
-    // Triggered by the tag alone, whatever the status now: a Stop and a Start can land in one frame. Runs before the
-    // first sync so a restart re-enters the initial state.
 
     class CKSTATEMACHINE_API FProcessor_Sm_ExitOnMirroredStop : public ck_exp::TProcessor<
         FProcessor_Sm_ExitOnMirroredStop,
