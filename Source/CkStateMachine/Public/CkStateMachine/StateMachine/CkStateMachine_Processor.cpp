@@ -1,6 +1,7 @@
 ﻿#include "CkStateMachine_Processor.h"
 
 #include "CkCore/Algorithms/CkAlgorithms.h"
+#include "CkEcs/EntityBridge/CkEntityBridge_Utils.h"
 #include "CkEcs/EntityLifetime/CkEntityLifetime_Utils.h"
 #include "CkEcs/EntityScript/CkEntityScript_Utils.h"
 #include "CkEcs/Net/CkNet_Utils.h"
@@ -31,6 +32,7 @@ CK_REGISTER_PROCESSOR(ck::FProcessor_Sm_Setup);
 CK_REGISTER_PROCESSOR(ck::FProcessor_Sm_HandleRequests);
 CK_REGISTER_PROCESSOR(ck::FProcessor_Sm_CancelPendingRequests);
 CK_REGISTER_PROCESSOR(ck::FProcessor_Sm_FlushPendingReplication_Drain);
+CK_REGISTER_PROCESSOR(ck::FProcessor_Sm_ExitOnMirroredStop);
 CK_REGISTER_PROCESSOR(ck::FProcessor_Sm_FirstSyncInitialState);
 CK_REGISTER_PROCESSOR(ck::FProcessor_Sm_ApplyReplicatedHistory);
 CK_REGISTER_PROCESSOR(ck::FProcessor_Sm_CommitPendingTransition);
@@ -50,6 +52,7 @@ DECLARE_CYCLE_STAT(TEXT("Sm::FirstSyncInitialState"), STAT_Sm_FirstSyncInitialSt
 DECLARE_CYCLE_STAT(TEXT("Sm::HydrationResume"), STAT_Sm_HydrationResume, STATGROUP_CkStateMachine);
 DECLARE_CYCLE_STAT(TEXT("Sm::PushOwningClientBatch"), STAT_Sm_PushOwningClientBatch, STATGROUP_CkStateMachine);
 DECLARE_CYCLE_STAT(TEXT("Sm::EndPlay"), STAT_Sm_EndPlay, STATGROUP_CkStateMachine);
+DECLARE_CYCLE_STAT(TEXT("Sm::ExitOnMirroredStop"), STAT_Sm_ExitOnMirroredStop, STATGROUP_CkStateMachine);
 DECLARE_CYCLE_STAT(TEXT("SmScript::CommitPendingAttach"), STAT_SmScript_CommitPendingAttach, STATGROUP_CkStateMachine);
 DECLARE_DWORD_COUNTER_STAT(TEXT("Sm Transitions Committed"), STAT_SmTransitionsCommitted, STATGROUP_CkStateMachine);
 
@@ -186,7 +189,8 @@ namespace ck
             const auto NonStartRequestCount = algo::CountIf(InRequests.Get_Requests(),
                 [](const FFragment_Sm_Requests::RequestType& InRequest) -> bool
                 {
-                    return NOT std::holds_alternative<FCk_Request_Sm_Start>(InRequest);
+                    return NOT std::holds_alternative<FCk_Request_Sm_Start>(InRequest)
+                        && NOT std::holds_alternative<FCk_Request_Sm_ReleaseOwningClient>(InRequest);
                 });
 
             CK_ENSURE_IF_NOT(NonStartRequestCount == 0,
@@ -200,12 +204,28 @@ namespace ck
             // completion waits forever. Failed rather than Failed_Cancelled: the owner is alive, the
             // request simply was not this machine's to process. Fired off a COPY with the queue
             // already detached, so a delegate is free to enqueue a fresh request from inside.
+            // A release is the server's to make once the owning client has left, so it is handled here.
             InHandle.CopyAndRemove(InRequests, [&](FFragment_Sm_Requests& InRequestsCopy)
             {
                 algo::ForEachRequest(InRequestsCopy._Requests, Visitor(
                 [&](const auto& InRequest) -> void
                 {
-                    InRequest.TryFireCompletion(InHandle, ECk_Request_OperationResult::Failed);
+                    if constexpr (std::is_same_v<std::decay_t<decltype(InRequest)>, FCk_Request_Sm_ReleaseOwningClient>)
+                    {
+                        auto Result = ECk_Request_OperationResult::Failed;
+                        const auto Guard = MakeCompletionGuard(InRequest, InHandle, Result);
+
+                        Result = DoHandleRequest(InHandle, InParams, InSm, InRequest);
+
+                        if (InRequest.Get_IsRequestHandleValid())
+                        {
+                            InRequest.GetAndDestroyRequestHandle();
+                        }
+                    }
+                    else
+                    {
+                        InRequest.TryFireCompletion(InHandle, ECk_Request_OperationResult::Failed);
+                    }
                 }), policy::DontResetContainer{});
             });
 
@@ -382,22 +402,96 @@ namespace ck
         if (InSm._RunStatus == ECk_SmRunStatus::Stopped)
         { return ECk_Request_OperationResult::Failed; }
 
-        DoExitCurrentState(InHandle, InSm);
+        DoExitForStop(InHandle, InSm);
 
         InSm._RunStatus = ECk_SmRunStatus::Stopped;
         InHandle.Try_Remove<FTag_Sm_Running>();
         InHandle.Try_Remove<FTag_Sm_Paused>();
-        InHandle.Try_Remove<FTag_Sm_TransitionQueued>();
-
-        // A transition can be mid-flight (exit cascade ran, commit hasn't). HandleRequests runs before
-        // CommitPendingTransition, so discarding here is the only chance — otherwise the kept-alive
-        // previous state leaks.
-        UCk_Utils_StateMachine_UE::Request_TryDiscardPendingTransition(InHandle);
 
         DoPublishRunStatus(InHandle, InParams, ECk_SmRunStatus::Stopped);
 
         UUtils_Signal_OnSmStopped::Broadcast(InHandle,
             MakePayload(InHandle, FCk_Sm_Payload_OnStopped{}));
+
+        return ECk_Request_OperationResult::Succeeded;
+    }
+
+    auto
+        FProcessor_Sm_HandleRequests::
+        DoHandleRequest(
+            HandleType InHandle,
+            const FFragment_Sm_Params& InParams,
+            FFragment_Sm& InSm,
+            const FCk_Request_Sm_ReleaseOwningClient& InRequest)
+        -> ECk_Request_OperationResult
+    {
+        CK_ENSURE_IF_NOT(ck::statemachine::ComputeNetContext(InHandle) == ECk_Sm_NetContext::Server,
+            TEXT("Request_ReleaseOwningClient on [{}] off the server. Refused."), InHandle)
+        { return ECk_Request_OperationResult::Failed; }
+
+        CK_ENSURE_IF_NOT(InParams.Get_Replication() == ECk_Replication::Replicates,
+            TEXT("Request_ReleaseOwningClient on [{}], which does not replicate. Refused."), InHandle)
+        { return ECk_Request_OperationResult::Failed; }
+
+        CK_ENSURE_IF_NOT(NOT InHandle.Has<FTag_Sm_IsSubMachine>(),
+            TEXT("Request_ReleaseOwningClient on sub-SM [{}]; release its root. Refused."), InHandle)
+        { return ECk_Request_OperationResult::Failed; }
+
+        const auto* OwningActor = UCk_Utils_EntityBridge_UE::TryGet_Actor_Recursive(FCk_Handle{InHandle});
+        CK_ENSURE_IF_NOT(ck::IsValid(OwningActor),
+            TEXT("Request_ReleaseOwningClient on [{}], which has no owning actor. Refused."), InHandle)
+        { return ECk_Request_OperationResult::Failed; }
+
+        CK_ENSURE_IF_NOT(OwningActor->GetNetConnection() == nullptr,
+            TEXT("Request_ReleaseOwningClient on [{}] while its owning actor [{}] still has a client connection. Refused."),
+            InHandle, OwningActor->GetName())
+        { return ECk_Request_OperationResult::Failed; }
+
+        DoExitForStop(InHandle, InSm);
+
+        if (InSm._RunStatus != ECk_SmRunStatus::Stopped)
+        {
+            InSm._RunStatus = ECk_SmRunStatus::Stopped;
+            InHandle.Try_Remove<FTag_Sm_Running>();
+            InHandle.Try_Remove<FTag_Sm_Paused>();
+
+            UUtils_Signal_OnSmStopped::Broadcast(InHandle,
+                MakePayload(InHandle, FCk_Sm_Payload_OnStopped{}));
+        }
+
+        InHandle.Try_Remove<FFragment_Sm_ClientReplayState>();
+        InHandle.Try_Remove<FFragment_Sm_ReplayQueue>();
+        InHandle.Try_Remove<FFragment_Sm_PendingReplicationEntries>();
+        InHandle.Try_Remove<FFragment_Sm_DeferredRunStatusMirror>();
+        InHandle.Try_Remove<FTag_Sm_NeedsStoppedExit>();
+        InHandle.Try_Remove<FTag_Sm_NeedsInitialStateEntry>();
+
+        // One delivery carries the empty history and the Stopped status. The server's seq keeps counting: observers'
+        // watermarks track it.
+        switch (InParams.Get_ReplicationModel())
+        {
+            case ECk_Sm_ReplicationModel::WithHistory:
+            {
+                UCk_Utils_Net_UE::TryUpdateContainerFragment<FCk_RepData_StateMachine_WithHistory>(InHandle,
+                    [&](FCk_RepData_StateMachine_WithHistory& InRepData) -> void
+                    {
+                        InRepData.Get_History().Reset();
+                        InRepData.Set_RunStatus(ECk_SmRunStatus::Stopped);
+                    });
+                break;
+            }
+            case ECk_Sm_ReplicationModel::WithoutHistory:
+            {
+                UCk_Utils_Net_UE::TryUpdateContainerFragment<FCk_RepData_StateMachine_NoHistory>(InHandle,
+                    [&](FCk_RepData_StateMachine_NoHistory& InRepData) -> void
+                    {
+                        InRepData.Set_RunStatus(ECk_SmRunStatus::Stopped);
+                    });
+                break;
+            }
+        }
+
+        ck::sm::Verbose(TEXT("Released the owning client of SM [{}] on [{}]"), InHandle, OwningActor->GetName());
 
         return ECk_Request_OperationResult::Succeeded;
     }
@@ -561,6 +655,39 @@ namespace ck
 
         InSm._CurrentStateHandle = FCk_Handle_SmState{};
         InSm._CurrentStateClass = nullptr;
+    }
+
+    auto
+        FProcessor_Sm_HandleRequests::
+        DoExitForStop(
+            HandleType InSmHandle,
+            FFragment_Sm& InSm)
+        -> void
+    {
+        DoExitCurrentState(InSmHandle, InSm);
+
+        InSmHandle.Try_Remove<FTag_Sm_TransitionQueued>();
+
+        // A transition can be mid-flight (exit cascade ran, commit hasn't): discard it here or the kept-alive previous
+        // state leaks.
+        UCk_Utils_StateMachine_UE::Request_TryDiscardPendingTransition(InSmHandle);
+    }
+
+    // --------------------------------------------------------------------------------------------------------------------
+
+    auto
+        FProcessor_Sm_ExitOnMirroredStop::
+        ForEachEntity(
+            TimeType InDeltaT,
+            HandleType InHandle,
+            FFragment_Sm& InSm) const
+        -> void
+    {
+        SCOPE_CYCLE_COUNTER(STAT_Sm_ExitOnMirroredStop);
+
+        InHandle.Try_Remove<FTag_Sm_NeedsStoppedExit>();
+
+        FProcessor_Sm_HandleRequests::DoExitForStop(InHandle, InSm);
     }
 
     // --------------------------------------------------------------------------------------------------------------------

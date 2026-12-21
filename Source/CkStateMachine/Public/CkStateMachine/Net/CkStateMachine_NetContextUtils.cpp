@@ -161,7 +161,9 @@ namespace ck::statemachine
                     // First sync: this non-authority machine never ran DoStart and the initial-state
                     // entry is not a replayed transition, so schedule it here or the view shows <none>.
                     // FProcessor_Sm_FirstSyncInitialState does the entry, outside this RPC callback.
-                    if (ck::Is_NOT_Valid(Current.Get_CurrentStateHandle()))
+                    // A stop whose exit has not run yet (both landed in one frame) counts as no current state:
+                    // FProcessor_Sm_ExitOnMirroredStop runs first.
+                    if (ck::Is_NOT_Valid(Current.Get_CurrentStateHandle()) || InEntity.Has<ck::FTag_Sm_NeedsStoppedExit>())
                     {
                         InEntity.AddOrGet<ck::FTag_Sm_NeedsInitialStateEntry>();
                     }
@@ -180,6 +182,7 @@ namespace ck::statemachine
             {
                 InEntity.Try_Remove<ck::FTag_Sm_Running>();
                 InEntity.Try_Remove<ck::FTag_Sm_Paused>();
+                InEntity.AddOrGet<ck::FTag_Sm_NeedsStoppedExit>();
 
                 ck::UUtils_Signal_OnSmStopped::Broadcast(SmHandle,
                     ck::MakePayload(SmHandle, FCk_Sm_Payload_OnStopped{}));

@@ -95,6 +95,16 @@ auto
 
 auto
     UCk_Utils_StateMachine_UE::
+    Request_ReleaseOwningClient(
+        FCk_Handle_StateMachine& InStateMachine,
+        const FCk_Delegate_Request_OnCompleted& InDelegate)
+    -> FCk_Handle_StateMachine
+{
+    return DoAddRequest(InStateMachine, FCk_Request_Sm_ReleaseOwningClient{}, InDelegate);
+}
+
+auto
+    UCk_Utils_StateMachine_UE::
     Request_Pause(
         FCk_Handle_StateMachine& InStateMachine,
         const FCk_Delegate_Request_OnCompleted& InDelegate)
