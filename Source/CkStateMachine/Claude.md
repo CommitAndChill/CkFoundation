@@ -256,6 +256,30 @@ An address names a slot, not an instance. Leaving and re-entering a hosting stat
 
 **Every path that ends a replayed event's life calls the unpark, not only the commit.** `TryMirror_ParkedRunStatus` (one operation, `CkStateMachine_NetContextUtils`) applies the parked status when nothing replayed is left in flight. It runs at the commit tail, after the commit's not-Running discard, and on each of the replay check's three returns that consume an event without scheduling a commit (misaddressed, dropped by the previous-state rule, already standing in the event's state). When only the commit unparked, a last event consumed by one of those returns left the status parked forever: the reachable case is a ring that rolled past a still-queued event and ends in the state that event leads to, so lag recovery queues a snap behind it that the replay then consumes without a commit, and the replica stayed Running after the authority paused or stopped. Pinned by `Ck.StateMachine.Net.ParkedRunStatus.*`.
 
+### A mirrored Stop exits the current state
+
+A machine that learns the SM stopped (rep, relay, stash drain) exits its current state, as the authority's Stop did.
+`MirrorRunStatus(Stopped)` adds `FTag_Sm_NeedsStoppedExit`; `FProcessor_Sm_ExitOnMirroredStop` runs the same exit as
+the Stop handler (`DoExitForStop`: exit, drop `FTag_Sm_TransitionQueued`, discard a pending transition), triggered by
+the tag whatever the status is by then, and ordered before `FirstSyncInitialState`. A Running mirror from Stopped
+counts a pending exit as "no current state", so a Stop and a Start landing in one frame exit and re-enter the initial
+state. Before this, an observer stood in its last state while Stopped, and after a restart dropped the authority's
+next event as describing another state. Known gap: a Stop and a Start collapsed into one rep update never show
+observers the Stop. Pinned by `Ck.StateMachine.Net.StoppedMirror.*` and
+`Ck.StateMachine.Net.ParkedRunStatus.ALaggedRingEndingStoppedStopsOnce`.
+
+### Releasing an owning client that left
+
+`Request_ReleaseOwningClient` is the server's way out of an `OwningClientAuthoritative` root whose owner is gone: the
+server is not its request authority, so it cannot Stop it, and its replay state would drop the next owner's events.
+Server only, replicated, a root, and the owning actor must have no connection (ensure + Failed otherwise). It runs the
+Stop's exits, sets Stopped, forgets the owner's relayed stream (`ClientReplayState`, `ReplayQueue`, the stash, a
+parked status), and publishes Stopped with an empty WithHistory ring in one delivery; `NextSeq` keeps counting.
+Observers exit through the mirrored Stop above. A machine that joins after the next owner restarts it sees a ring that
+starts past seq 1, takes the lagged-out path and logs its warning. The next
+owner's `Request_Start` starts the SM as on a fresh body. Pinned by
+`Ck.StateMachine.Net.ReleaseOwningClient.TheNextOwnerStartsFresh`.
+
 ### First-sync initial state
 
 `FTag_Sm_NeedsInitialStateEntry` + `FProcessor_Sm_FirstSyncInitialState`: the authority enters its initial state via `DoStart` (`Request_Start`). Non-authority machines never run Start (single-authority rule) and the initial entry is not a replayed transition, so without this tier they sit at `<none>` until the first transition replays — forever for a sink-state SM. WithHistory only; NoHistory SMs snap via their own OnChange handler and a first-sync here would race it.
