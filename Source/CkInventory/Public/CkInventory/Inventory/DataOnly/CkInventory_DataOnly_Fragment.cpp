@@ -89,21 +89,27 @@
                     return DoHydrateDataOnlyItems(Entity, New.Get<FCk_RepData_Inventory_DataOnly_Items>().Items);
                 }});
 
+        constexpr auto HasShape = [](const FCk_Handle_Inventory& Inventory)
+        { return UCk_Utils_Inventory_UE::Get_IsDataOnly(Inventory); };
+        constexpr auto IsEntryReady = [](const FCk_Handle_Inventory&, const FCk_InventoryItem_DataOnly_ReplicatedEntry&)
+        { return true; };
+
         FCk_PersistenceHandlerRegistry::Register_NetOnly<FCk_RepData_Inventory_DataOnly_NamedItems>({
             .Posture = ECk_Snapshot_Posture::Session,
-            .NetApply = [](FCk_Handle& Entity, const FInstancedStruct& New, const TOptional<FInstancedStruct>& /*Old*/) -> ECk_Persistence_ApplyResult
+            .NetApply = [HasShape, IsEntryReady](FCk_Handle& Entity, const FInstancedStruct& New, const TOptional<FInstancedStruct>& /*Old*/) -> ECk_Persistence_ApplyResult
             {
                 return ck::inventory_net::ApplyNamedSnapshots<FCk_InventoryItem_DataOnly_ReplicatedEntry,
                     ck::FFragment_Inventory_DataOnly_SyncReplication>(Entity,
-                    New.Get<FCk_RepData_Inventory_DataOnly_NamedItems>().Inventories,
-                    [](const FCk_Handle_Inventory& Inventory)
-                    { return UCk_Utils_Inventory_UE::Get_IsDataOnly(Inventory); },
+                    New.Get<FCk_RepData_Inventory_DataOnly_NamedItems>().Inventories, HasShape,
                     [](const FCk_Handle_Inventory& /*Inventory*/, const FCk_Handle_Item& Item)
                     {
                         return FCk_InventoryItem_DataOnly_ReplicatedEntry{Item};
-                    },
-                    [](const FCk_Handle_Inventory&, const FCk_InventoryItem_DataOnly_ReplicatedEntry&)
-                    { return true; });
+                    }, IsEntryReady);
+            },
+            .DescribeNotReady = [HasShape, IsEntryReady](FCk_Handle& Entity, const FInstancedStruct& New) -> FString
+            {
+                return ck::inventory_net::DescribeWaiting<FCk_InventoryItem_DataOnly_ReplicatedEntry>(Entity,
+                    New.Get<FCk_RepData_Inventory_DataOnly_NamedItems>().Inventories, HasShape, IsEntryReady);
             }});
     }
 } GInventory_DataOnly_RepHandlerRegistrar;

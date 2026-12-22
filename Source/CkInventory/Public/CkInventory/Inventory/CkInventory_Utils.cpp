@@ -195,7 +195,10 @@ namespace ck
         UCk_Utils_Inventory_UE::RecordOfInventories_Utils::AddIfMissing(InOwnerEntity, ECk_Record_EntryHandlingPolicy::DisallowDuplicateNames);
         UCk_Utils_Inventory_UE::RecordOfInventories_Utils::Request_Connect(InOwnerEntity, NewInventoryEntity);
         if (InReplicates == ECk_Replication::Replicates)
-        { UCk_Utils_Inventory_UE::Request_TryReplicateInventory(NewInventoryEntity); }
+        {
+            UCk_Utils_Inventory_UE::Request_TryReplicateInventory(NewInventoryEntity);
+            UCk_Utils_Net_UE::TryReapplyContainerFragment<typename TraitsType::ReplicationFragment>(InOwnerEntity);
+        }
 
         return NewInventoryEntity;
     }

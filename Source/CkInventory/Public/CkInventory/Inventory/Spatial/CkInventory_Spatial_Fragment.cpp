@@ -88,15 +88,21 @@
                     return DoHydrateSpatialItems(Entity, New.Get<FCk_RepData_Inventory_Spatial_Items>().Items);
                 }});
 
+        constexpr auto HasShape = [](const FCk_Handle_Inventory& Inventory)
+        { return UCk_Utils_Inventory_UE::Get_IsSpatial(Inventory); };
+        constexpr auto IsEntryReady = [](const FCk_Handle_Inventory& Inventory, const FCk_InventoryItem_Spatial_ReplicatedEntry& Entry)
+        {
+            return UCk_Utils_2dGridSystem_UE::Has(Inventory)
+                && UCk_Utils_2dGridSystem_UE::Has(Entry.Get_ItemHandle());
+        };
+
         FCk_PersistenceHandlerRegistry::Register_NetOnly<FCk_RepData_Inventory_Spatial_NamedItems>({
             .Posture = ECk_Snapshot_Posture::Session,
-            .NetApply = [](FCk_Handle& Entity, const FInstancedStruct& New, const TOptional<FInstancedStruct>& /*Old*/) -> ECk_Persistence_ApplyResult
+            .NetApply = [HasShape, IsEntryReady](FCk_Handle& Entity, const FInstancedStruct& New, const TOptional<FInstancedStruct>& /*Old*/) -> ECk_Persistence_ApplyResult
             {
                 return ck::inventory_net::ApplyNamedSnapshots<FCk_InventoryItem_Spatial_ReplicatedEntry,
                     ck::FFragment_Inventory_Spatial_SyncReplication>(Entity,
-                    New.Get<FCk_RepData_Inventory_Spatial_NamedItems>().Inventories,
-                    [](const FCk_Handle_Inventory& Inventory)
-                    { return UCk_Utils_Inventory_UE::Get_IsSpatial(Inventory); },
+                    New.Get<FCk_RepData_Inventory_Spatial_NamedItems>().Inventories, HasShape,
                     [](const FCk_Handle_Inventory& Inventory, const FCk_Handle_Item& Item)
                     {
                         auto Entry = FCk_InventoryItem_Spatial_ReplicatedEntry{Item};
@@ -104,12 +110,12 @@
                         Entry.Set_Coordinate(UCk_Utils_Inventory_Spatial_UE::Get_ItemPlacementCoordinate(Spatial, Item));
                         Entry.Set_Rotation(UCk_Utils_Inventory_Spatial_UE::Get_ItemPlacementRotation(Item));
                         return Entry;
-                    },
-                    [](const FCk_Handle_Inventory& Inventory, const FCk_InventoryItem_Spatial_ReplicatedEntry& Entry)
-                    {
-                        return UCk_Utils_2dGridSystem_UE::Has(Inventory)
-                            && UCk_Utils_2dGridSystem_UE::Has(Entry.Get_ItemHandle());
-                    });
+                    }, IsEntryReady);
+            },
+            .DescribeNotReady = [HasShape, IsEntryReady](FCk_Handle& Entity, const FInstancedStruct& New) -> FString
+            {
+                return ck::inventory_net::DescribeWaiting<FCk_InventoryItem_Spatial_ReplicatedEntry>(Entity,
+                    New.Get<FCk_RepData_Inventory_Spatial_NamedItems>().Inventories, HasShape, IsEntryReady);
             }});
     }
 } GInventory_Spatial_RepHandlerRegistrar;
