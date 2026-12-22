@@ -56,6 +56,26 @@ namespace ck
         UCk_Utils_Inventory_Spatial_UE::Request_RemoveItemFromGrid(InHandle, InItem);
     }
 
+    auto
+        FProcessor_Inventory_Spatial_SyncReplication::
+        OnEntriesChanged(
+            FCk_Handle_Inventory_Spatial& InHandle,
+            const TArray<FCk_InventoryItem_Spatial_ReplicatedEntry>& InEntries) -> void
+    {
+        for (const auto& Entry : InEntries)
+        { UCk_Utils_Inventory_Spatial_UE::Request_RemoveItemFromGrid(InHandle, Entry.Get_ItemHandle()); }
+
+        for (const auto& Entry : InEntries)
+        {
+            auto Item = Entry.Get_ItemHandle();
+            // The item can die, or move to another inventory, between staging and this pass.
+            if (ck::Is_NOT_Valid(Item) || UCk_Utils_Item_UE::Get_ParentInventory(Item) != InHandle)
+            { continue; }
+
+            OnEntryAdded(InHandle, Entry, Item);
+        }
+    }
+
     // --------------------------------------------------------------------------------------------------------------------
 
     auto
