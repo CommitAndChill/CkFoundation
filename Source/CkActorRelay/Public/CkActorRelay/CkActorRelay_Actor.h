@@ -3,6 +3,7 @@
 #include "CkActorRelay_Fragment_Data.h"
 
 #include "CkEcs/EntityBridge/CkEntityBridge_Fragment_Data.h"
+#include "CkEcs/Fragments/ReplicatedObjects/CkReplicatedObjects_Host.h"
 
 #include <Containers/Ticker.h>
 
@@ -13,7 +14,7 @@ class UCk_ActorRelay_Group_Subsystem_Base_UE;
 // --------------------------------------------------------------------------------------------------------------------
 
 UCLASS(Abstract)
-class CKACTORRELAY_API ACk_ActorRelay_UE : public AActor
+class CKACTORRELAY_API ACk_ActorRelay_UE : public AActor, public ICk_ReplicatedObjectHost_Interface
 {
     GENERATED_BODY()
 
@@ -38,6 +39,13 @@ protected:
     auto
     GetLifetimeReplicatedProps(
         TArray<FLifetimeProperty>& OutLifetimeProps) const -> void override;
+
+public:
+    auto
+    OnReplicatedObjectRegistered() -> void override;
+
+    auto
+    OnReplicatedObjectUnregistered() -> void override;
 
 private:
     auto
@@ -78,8 +86,13 @@ private:
     FTSTicker::FDelegateHandle _RegistrationRetryTickerHandle;
     FTSTicker::FDelegateHandle _BroadcastReadyTickerHandle;
 
+    // Replicated objects registered on this Actor. Host only, always 0 on a client.
+    int32 _ReplicatedObjectCount = 0;
+    bool _ReplicatedObjectWarningIsArmed = true;
+
 public:
     CK_PROPERTY_GET(_GroupSubsystem);
+    CK_PROPERTY_GET(_ReplicatedObjectCount);
 };
 
 // --------------------------------------------------------------------------------------------------------------------

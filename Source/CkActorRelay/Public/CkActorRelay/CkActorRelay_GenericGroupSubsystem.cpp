@@ -42,6 +42,14 @@ auto
 
 auto
     UCk_ActorRelay_GenericGroup_Subsystem_UE::
+    Get_MaxReplicatedObjectsPerChannel() const
+    -> int32
+{
+    return UCk_Utils_ActorRelay_Settings_UE::Get_GenericMaxReplicatedObjectsPerChannel();
+}
+
+auto
+    UCk_ActorRelay_GenericGroup_Subsystem_UE::
     Get_SelectionAlgorithm() const
     -> ECk_ActorRelay_SelectionAlgorithm
 {

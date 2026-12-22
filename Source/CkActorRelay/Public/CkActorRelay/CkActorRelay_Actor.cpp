@@ -3,6 +3,7 @@
 #include "CkActorRelay_GroupSubsystem.h"
 
 #include "CkActorRelay/CkActorRelay_Log.h"
+#include "CkActorRelay/Settings/CkActorRelay_Settings.h"
 
 #include "CkCore/Ensure/CkEnsure.h"
 
@@ -51,6 +52,39 @@ auto
     constexpr auto Params = FDoRepLifetimeParams{COND_None, REPNOTIFY_Always, true};
 
     DOREPLIFETIME_WITH_PARAMS_FAST(ThisType, _GroupSubsystemClass, Params);
+}
+
+auto
+    ACk_ActorRelay_UE::
+    OnReplicatedObjectRegistered()
+    -> void
+{
+    ++_ReplicatedObjectCount;
+
+    const auto Threshold = UCk_Utils_ActorRelay_Settings_UE::Get_ReplicatedObjectWarningThreshold();
+
+    if (Threshold <= 0 || NOT _ReplicatedObjectWarningIsArmed || _ReplicatedObjectCount < Threshold)
+    { return; }
+
+    _ReplicatedObjectWarningIsArmed = false;
+
+    ck::actorrelay::Warning(TEXT("Relay channel [{}] of group [{}] hosts [{}] replicated objects (warning threshold [{}]). They "
+        "replicate as one Iris root object with a fixed send limit: a client that joins past that limit is dropped. Spread what the "
+        "channel hosts over more channels"),
+        this, _GroupSubsystemClass, _ReplicatedObjectCount, Threshold);
+}
+
+auto
+    ACk_ActorRelay_UE::
+    OnReplicatedObjectUnregistered()
+    -> void
+{
+    --_ReplicatedObjectCount;
+
+    constexpr auto RearmFraction = 0.8f;
+
+    if (_ReplicatedObjectCount < UCk_Utils_ActorRelay_Settings_UE::Get_ReplicatedObjectWarningThreshold() * RearmFraction)
+    { _ReplicatedObjectWarningIsArmed = true; }
 }
 
 auto
@@ -175,9 +209,9 @@ auto
 
     // Derived from the GROUP TAG alone: a channel has no identity beyond its group, and pool ordering/growth is
     // demand-driven, so there is nothing per-instance that is stable across two runs. A pool of N live channels
-    // therefore shares one key and N saved channel rows rendezvous onto a single fresh channel. That consolidation
-    // is the intended behaviour — every channel of a group is interchangeable, and the alternative leaves the whole
-    // channel-owned subtree with an owner the loader cannot resolve.
+    // therefore shares one key and N saved channel rows rendezvous onto a single fresh channel, so none of them is left
+    // unresolvable. What the saved channels hosted does not follow the rows onto that one channel: for a server-owned
+    // group the loader spreads it over the live channels (CkSnapshot CLAUDE.md), since the channels are interchangeable.
     const auto SaveKeyIdentity = GroupSubsystem->Get_GroupTag().GetTagName().ToString();
 
     UCk_Utils_EntityBridge_UE::Promise_OnEntityLinked(this,

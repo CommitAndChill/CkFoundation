@@ -51,6 +51,16 @@ public:
     virtual auto
     Get_MaxEntitiesPerChannel() const -> int32;
 
+    // Target size of a channel in replicated objects (ACk_ActorRelay_UE::Get_ReplicatedObjectCount); 0 is unlimited.
+    // Steers selection and growth, never refuses an acquire.
+    virtual auto
+    Get_MaxReplicatedObjectsPerChannel() const -> int32;
+
+    // Whether an acquire resolves to the channel with the fewest entities, instead of staying pending, once the pool is
+    // at Get_ChannelCount() and every channel is at Get_MaxEntitiesPerChannel().
+    virtual auto
+    Get_AllowsOverflowWhenPoolIsFull() const -> bool;
+
     virtual auto
     Get_SelectionAlgorithm() const -> ECk_ActorRelay_SelectionAlgorithm;
 
@@ -91,6 +101,16 @@ public:
     // ECS-ready server channels in pool order; read-only: no round-robin advance, no growth.
     auto Get_ServerChannels() const -> TArray<FCk_ActorRelay_ChannelResult>;
 
+    // How many server channels a known load needs, between what the pool has and Get_ChannelCount().
+    auto Get_ServerChannelCount_ForLoad(
+        int32 InEntities,
+        int32 InReplicatedObjects) const -> int32;
+
+    // Spawns the missing server channels at once, up to Get_ChannelCount(). For a caller that knows its load up front
+    // (the snapshot loader); acquires grow the pool one channel at a time.
+    auto Request_EnsureServerChannels(
+        int32 InChannelCount) -> void;
+
     // --------------------------------------------------------------------------------------------------------------------
 
 private:
@@ -117,12 +137,25 @@ private:
     auto DoReconcile_PlayerPools() -> void;
     auto DoPrune_DeadPlayerPools() -> void;
 
+    // Selects, and when every ready channel is full grows the pool and applies the group's over-the-limit rules.
+    auto DoAcquireChannel_FromPool(
+        TArray<TObjectPtr<ACk_ActorRelay_UE>>& InPool,
+        int32& InOutRoundRobinIndex,
+        APlayerState* InOwnerPlayerState) -> FCk_ActorRelay_ChannelResult;
+
     auto DoSelectChannel_FromPool(
         TArray<TObjectPtr<ACk_ActorRelay_UE>>& InPool,
         int32& InOutRoundRobinIndex) const -> FCk_ActorRelay_ChannelResult;
 
-    // Server-side, capacity-driven grow-to-cap; no-op for unlimited-capacity groups
-    // (Get_MaxEntitiesPerChannel() == 0). Policy: CLAUDE.md "Channel pools".
+    auto DoSelectChannel_OverLimit(
+        const TArray<TObjectPtr<ACk_ActorRelay_UE>>& InPool) -> FCk_ActorRelay_ChannelResult;
+
+    // At or over either limit: Get_MaxEntitiesPerChannel() or Get_MaxReplicatedObjectsPerChannel().
+    auto DoGet_IsChannelFull(
+        ACk_ActorRelay_UE* InChannelActor) const -> bool;
+
+    // Server-side, grow-to-cap by one channel; no-op for groups with neither an entity capacity nor a
+    // replicated-object budget. Policy: CLAUDE.md "Channel pools".
     auto DoMaybeGrowPool(
         TArray<TObjectPtr<ACk_ActorRelay_UE>>& InPool,
         APlayerState* InOwnerPlayerState) -> void;
@@ -142,6 +175,9 @@ private:
 
     TMap<TWeakObjectPtr<APlayerState>, TArray<TObjectPtr<ACk_ActorRelay_UE>>> _PlayerChannels;
     TMap<TWeakObjectPtr<APlayerState>, int32> _PlayerRoundRobinIndices;
+
+    bool _HasReportedOverBudgetAtCap = false;
+    bool _HasReportedOverflow = false;
 
 private:
     FDelegateHandle _PostLoadMapWithWorldDelegateHandle;

@@ -2,6 +2,7 @@
 
 #include "CkEcs/EntityLifetime/CkEntityLifetime_Fragment.h"
 #include "CkEcs/EntityLifetime/CkEntityLifetime_Utils.h"
+#include "CkEcs/Fragments/ReplicatedObjects/CkReplicatedObjects_Host.h"
 
 #include <Engine/World.h>
 
@@ -42,6 +43,10 @@ auto
 
     InTopmostOwningActor->AddReplicatedSubObject(Obj);
 
+    if (auto* Host = Cast<ICk_ReplicatedObjectHost_Interface>(InTopmostOwningActor);
+        Host != nullptr)
+    { Host->OnReplicatedObjectRegistered(); }
+
     return Obj;
 }
 
@@ -72,6 +77,10 @@ auto
     { return; }
 
     InRo->_ReplicatedActor->RemoveReplicatedSubObject(InRo);
+
+    if (auto* Host = Cast<ICk_ReplicatedObjectHost_Interface>(InRo->_ReplicatedActor.Get());
+        Host != nullptr)
+    { Host->OnReplicatedObjectUnregistered(); }
 
     // ---- Idempotency: the deferred EntityLifetime destroy path AND the GC BeginDestroy() path both call
     // Destroy(). Null the actor so a second call early-outs above instead of issuing a double
