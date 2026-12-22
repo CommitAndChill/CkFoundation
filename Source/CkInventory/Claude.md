@@ -74,9 +74,18 @@ Cross-inventory placement logic that is NOT a request on a single inventory:
   re-verifies zero pump warns.
 
   **Named sibling replication:** same-owner inventories replicate as a complete, shape-specific
-  NetOnly owner snapshot, keyed by each inventory's gameplay name. Empty siblings remain explicit;
-  applying a snapshot preflights every target and item before staging any sibling. Deferred sync
-  retains the last consumed local baseline when newer wire snapshots coalesce. The durable,
+  NetOnly owner snapshot, keyed by each inventory's gameplay name. Empty siblings remain explicit.
+  `ck::inventory_net::ApplyNamedSnapshots` stages every composed inventory with its resolved entries in
+  one pass (so a move between siblings stays atomic), leaves out an entry whose item is not resolved or
+  not ready and an inventory this client has not composed, and returns `NotReady` while anything is
+  left out; a retry that changes nothing stages nothing. Only a malformed snapshot (invalid or repeated
+  name, ambiguous or wrong-shape target, repeated item) rejects the whole owner. If the dispatcher times
+  out, its ensure names the first thing waited on and what was applied (`DescribeNotReady`). An item that
+  resolves later re-arms the snapshot through the wire; an inventory composed later re-arms it from
+  `ck::CreateInventory` (`UCk_Utils_Net_UE::TryReapplyContainerFragment`). An entry whose item stays but
+  whose value changed goes to `OnEntriesChanged`: Spatial frees every changed item's cells, then places
+  each at its new coordinate and rotation. That fires no signal, as a relocate fires none on the host.
+  Deferred sync retains the last consumed local baseline when newer wire snapshots coalesce. The durable,
   per-inventory Items producer and hydrator remain separate from this wire representation.
 
 ## Capacity policies
