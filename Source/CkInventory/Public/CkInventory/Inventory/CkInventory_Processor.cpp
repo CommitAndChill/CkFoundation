@@ -10,7 +10,9 @@
 #include "CkInventory/Inventory/Spatial/CkInventory_Spatial_Processor.h"
 #include "CkInventory/Inventory/DataOnly/CkInventory_DataOnly_Processor.h"
 
+#include "CkEcs/ContextOwner/CkContextOwner_Utils.h"
 #include "CkEcs/EntityLifetime/CkEntityLifetime_Utils.h"
+#include "CkEcs/Net/EntityReplicationDriver/CkEntityReplicationDriver_Utils.h"
 #include "CkEcs/Scheduler/CkProcessorRegistration.h"
 
 // --------------------------------------------------------------------------------------------------------------------
@@ -18,6 +20,43 @@
 CK_REGISTER_PROCESSOR(ck::FProcessor_Inventory_FireSignals);
 CK_REGISTER_PROCESSOR(ck::FProcessor_Inventory_MassTransfer_Churn);
 CK_REGISTER_PROCESSOR(ck::FProcessor_Inventory_MassTransfer_CancelOnEndPlay);
+
+// --------------------------------------------------------------------------------------------------------------------
+
+namespace ck::inventory_processor
+{
+    auto
+        Get_IsListedItemMissingReplicationDriver(
+            const FCk_Handle_Inventory& InInventory,
+            const FCk_Handle_Item& InItem)
+        -> bool
+    {
+        if (UCk_Utils_EntityReplicationDriver_UE::Has(InItem) || InItem.Has<FTag_InventoryItem_MissingReplicationDriverReported>())
+        { return false; }
+
+        if (NOT UCk_Utils_EntityReplicationDriver_UE::Has(UCk_Utils_EntityLifetime_UE::Get_LifetimeOwner(InInventory)))
+        { return false; }
+
+        // Standalone has no client to miss the item, and an entity's own net mode reads Host there
+        const auto* World = UCk_Utils_EntityLifetime_UE::Get_WorldForEntity(InInventory);
+        return ck::IsValid(World) && (World->IsNetMode(NM_ListenServer) || World->IsNetMode(NM_DedicatedServer));
+    }
+
+    auto
+        Report_ItemWithoutReplicationDriver(
+            const FCk_Handle_Inventory& InInventory,
+            FCk_Handle_Item InItem)
+        -> void
+    {
+        CK_ENSURE_IF_NOT(NOT Get_IsListedItemMissingReplicationDriver(InInventory, InItem),
+            TEXT("Replicated Inventory [{}] lists Item [{}] (context owner [{}]) that has no ReplicationDriver; "
+                "clients can never resolve it, so they drop the whole inventory snapshot of owner [{}]"),
+            InInventory, InItem,
+            UCk_Utils_ContextOwner_UE::Has(InItem) ? UCk_Utils_ContextOwner_UE::Get_ContextOwner(InItem) : FCk_Handle{},
+            UCk_Utils_EntityLifetime_UE::Get_LifetimeOwner(InInventory))
+        { InItem.Add<FTag_InventoryItem_MissingReplicationDriverReported>(); }
+    }
+}
 
 // --------------------------------------------------------------------------------------------------------------------
 

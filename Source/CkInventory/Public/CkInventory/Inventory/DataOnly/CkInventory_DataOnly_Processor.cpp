@@ -48,7 +48,10 @@ namespace ck
             auto Snapshot = FCk_Inventory_DataOnly_ReplicatedSnapshot{};
             Snapshot.InventoryName = Inventory.Get<FFragment_Inventory_Params>().Get_Name();
             for (const auto& Item : UCk_Utils_Inventory_UE::RecordOfInventoryItems_Utils::Get_ValidEntries(Inventory))
-            { Snapshot.Items.Emplace(Item); }
+            {
+                inventory_processor::Report_ItemWithoutReplicationDriver(Inventory, Item);
+                Snapshot.Items.Emplace(Item);
+            }
             Data.Inventories.Add(MoveTemp(Snapshot));
         }
         UCk_Utils_Net_UE::TryUpdateContainerFragment<FCk_RepData_Inventory_DataOnly_NamedItems>(LifetimeOwner, Data);

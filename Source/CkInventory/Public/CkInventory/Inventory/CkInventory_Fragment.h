@@ -32,6 +32,7 @@ namespace ck
     CK_DEFINE_ECS_TAG(FTag_Inventory_MayRequireReplication);
     CK_DEFINE_ECS_TAG(FTag_Inventory_Replicates);
     CK_DEFINE_ECS_TAG(FTag_Inventory_MayHaveChanged);
+    CK_DEFINE_ECS_TAG(FTag_InventoryItem_MissingReplicationDriverReported);
 
     // --------------------------------------------------------------------------------------------------------------------
 
