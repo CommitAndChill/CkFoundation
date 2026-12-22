@@ -78,6 +78,7 @@ namespace ck
         // Default no-op; the CRTP derived class shadows these with its own statics to override.
         static auto OnEntryAdded(TInventoryHandle&, const TEntry&, FCk_Handle_Item&) -> void {}
         static auto OnEntryRemoved(TInventoryHandle&, FCk_Handle_Item&) -> void {}
+        static auto OnEntriesChanged(TInventoryHandle&, const TArray<TEntry>&) -> void {}
 
         static auto
         ForEachEntity(
@@ -100,6 +101,11 @@ namespace ck
             const auto ByItemHandle = &TEntry::Get_ItemHandle;
             const auto EntriesAdded   = ck::algo::Except(InCurrent, InPrevious, ByItemHandle);
             const auto EntriesRemoved = ck::algo::Except(InPrevious, InCurrent, ByItemHandle);
+            const auto EntriesChanged = InCurrent.FilterByPredicate([&](const TEntry& Entry)
+            {
+                return InPrevious.ContainsByPredicate([&](const TEntry& Previous)
+                { return Previous.Get_ItemHandle() == Entry.Get_ItemHandle() && Previous != Entry; });
+            });
 
             auto ItemsAdded   = TArray<FCk_Handle_Item>{};
             auto ItemsRemoved = TArray<FCk_Handle_Item>{};
@@ -189,6 +195,9 @@ namespace ck
 
                 ItemsRemoved.Add(ItemHandle);
             }
+
+            if (NOT EntriesChanged.IsEmpty())
+            { T_Derived::OnEntriesChanged(InHandle, EntriesChanged); }
 
             for (const auto& Entry : EntriesAdded)
             {

@@ -35,6 +35,9 @@ namespace ck
         static auto OnEntryRemoved(
             FCk_Handle_Inventory_Spatial& InHandle,
             FCk_Handle_Item& InItem) -> void;
+        static auto OnEntriesChanged(
+            FCk_Handle_Inventory_Spatial& InHandle,
+            const TArray<FCk_InventoryItem_Spatial_ReplicatedEntry>& InEntries) -> void;
     };
 
     // --------------------------------------------------------------------------------------------------------------------
