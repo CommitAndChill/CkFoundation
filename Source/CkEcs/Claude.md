@@ -932,7 +932,13 @@ keeps it. `UCk_Utils_Net_UE::Request_PinReplicationHost(Entity, Actor)`, called 
 names the host Actor; the driver add resolves the nearest pin or bridged entity up the lifetime chain, so the entity's
 children land on the same Actor. `Request_TryBuildAndReplicate` asks one optional registered provider
 (`ck::replication_host::Register`, given the owner and the construction specs) for a host on the host machine and pins
-a non-null answer of the owner's World; no provider and no pin keep the owner-derived host. On a listen or dedicated
+a non-null answer of the owner's World; no provider and no pin keep the owner-derived host. The provider is asked
+whatever the owner's replication is: an entity pinned under an owner that does not replicate is `Replicates` on that
+host, so an entity built under a host-only owner (an item cut in an NPC's inventory) still reaches clients when it
+later moves into a replicated container. Its driver names itself as owning driver while no ancestor replicates, and a
+client parks it under the transient entity. No host returned, or a pin the request refuses, keeps the owner's
+replication. `ck::replication_host::Exchange` swaps the provider and returns the previous one, for a test that
+restores it. On a listen or dedicated
 server, `UCk_EcsWorld_Subsystem_UE` ensures once per destroyed Actor that still hosts registered drivers of live
 entities outside its own entity subtree, naming the count and the first entity and class: clients lose those entities
 while the host keeps them. Rows: `Ck.EntityLifetime.Net.DestroyHostActor_ForeignMemberEnsures` and the
