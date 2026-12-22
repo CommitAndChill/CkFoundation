@@ -79,6 +79,7 @@ namespace ck
             const auto Spatial = UCk_Utils_Inventory_Spatial_UE::CastChecked(Inventory);
             for (const auto& Item : UCk_Utils_Inventory_UE::RecordOfInventoryItems_Utils::Get_ValidEntries(Inventory))
             {
+                inventory_processor::Report_ItemWithoutReplicationDriver(Inventory, Item);
                 auto Entry = FCk_InventoryItem_Spatial_ReplicatedEntry{Item};
                 Entry.Set_Coordinate(UCk_Utils_Inventory_Spatial_UE::Get_ItemPlacementCoordinate(Spatial, Item));
                 Entry.Set_Rotation(UCk_Utils_Inventory_Spatial_UE::Get_ItemPlacementRotation(Item));

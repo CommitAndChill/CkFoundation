@@ -17,6 +17,16 @@
 
 // --------------------------------------------------------------------------------------------------------------------
 
+namespace ck::inventory_processor
+{
+    auto
+    Report_ItemWithoutReplicationDriver(
+        const FCk_Handle_Inventory& InInventory,
+        FCk_Handle_Item InItem) -> void;
+}
+
+// --------------------------------------------------------------------------------------------------------------------
+
 namespace ck
 {
     class CKINVENTORY_API FProcessor_Inventory_FireSignals : public ck_exp::TProcessor<
