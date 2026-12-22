@@ -40,9 +40,24 @@ Audio/VFX modules acquire a relay channel on the owning actor; the cue system br
   travelling client reads not-loaded until its `ServerNotifyLoadedWorld`, the same criterion `PostSeamlessTravel`
   uses to swap early, so its old controller never gets a pool. On a client, a pending `ForPlayer` acquire whose PlayerState dies stops listening and
   logs the drop.
-- **Growth is capacity-driven and one-at-a-time.** `DoMaybeGrowPool` adds a channel only when every
-  existing channel is both ECS-ready and at `Get_MaxEntitiesPerChannel()`, and the pool is under
-  `Get_ChannelCount()`. Waiting on the not-yet-ready channel is deliberate: bursting several channels
+- **A channel's size is the number of replicated objects registered on its actor.** The actor and every one of them is
+  one Iris root object: past 524,288 bytes a joining client is dropped (BusterBlock #3405; one channel went over between
+  2,973 and 4,060 objects). `ACk_ActorRelay_UE::Get_ReplicatedObjectCount()` is that number, kept through
+  `ICk_ReplicatedObjectHost_Interface` (CkEcs) at the two sites that touch the engine's list, which is private. Host
+  only; a client reads 0. An entity's objects stay on the channel it was created under when its lifetime owner changes,
+  and `Get_NumOfReplicationDriversIncludingDependents` is not a substitute: it stops at an entity without a driver.
+- **Two limits per channel, both off by default.** `Get_MaxEntitiesPerChannel()` caps direct lifetime dependents: a full
+  pool leaves the acquire pending, unless `Get_AllowsOverflowWhenPoolIsFull()`, which resolves it to the channel with
+  the fewest entities and warns once. `Get_MaxReplicatedObjectsPerChannel()` is a target size, never a refusal: when
+  every ready channel is over it the acquire resolves to the lightest one. Generic uses the second (project setting,
+  256). It is checked when a channel is acquired, so it cannot see what an entity already on a channel gains later, nor
+  acquires that resolve in one frame before any of their objects is registered.
+- **A crowded channel warns, in every group.** Crossing the project setting `_ReplicatedObjectWarningThreshold` (2,000)
+  logs one Warning naming the channel; it re-arms below 80% of the threshold.
+- **Growth is limit-driven and one-at-a-time.** `DoMaybeGrowPool` adds a channel only when every
+  existing channel is both ECS-ready and at one of the two limits, and the pool is under
+  `Get_ChannelCount()`. `Request_EnsureServerChannels` is the exception: the snapshot loader knows its load up front and
+  spawns what it needs at once. For everything else, waiting on the not-yet-ready channel is deliberate: bursting several channels
   at once re-creates the Iris first-packet pressure the lazy-spawn design exists to avoid. The new
   channel replicates, becomes ready, and broadcasts `ChannelReadyChanged`, which re-drives pending
   acquires through the normal retry path.
@@ -54,9 +69,11 @@ Audio/VFX modules acquire a relay channel on the owning actor; the cue system br
 - **Every channel entity carries a `FFragment_SaveKey` derived from its group tag.** A save's channel row then
   classifies `EngineOwned` (capture rule 2) and rendezvouses onto the fresh world's channel for the same group, so
   the entities the channel lifetime-owns keep a resolvable owner across a load. The key is per GROUP, not per
-  channel — N pooled channels share it and N saved rows consolidate onto one fresh channel, which is sound because
-  channels within a group are interchangeable and nothing per-instance is stable across runs. Relay stamping uses
-  the explicit shared-rendezvous policy; ordinary SaveKeys remain unique and collision-diagnosed.
+  channel — N pooled channels share it and N saved rows map to one fresh channel, because nothing per-instance is
+  stable across runs. The entities those rows hosted do not follow them onto it: channels within a group are
+  interchangeable, so for a server-owned group the loader spreads them over the live channels
+  (`CkSnapshot/Claude.md`, "saved dependents of a relay group"); a player-owned group's all go to the mapped channel. Relay
+  stamping uses the explicit shared-rendezvous policy; ordinary SaveKeys remain unique and collision-diagnosed.
 - **`OnPostLoadMapWithWorld` must filter on `InWorld == GetWorld()`.** The delegate is process-global,
   so under multi-PIE it fires for other PIE worlds; reacting to a foreign world wipes this world's
   player pools and spawns channels owned by the foreign world's PlayerStates.

@@ -622,6 +622,18 @@ as comments in `Subsystem/CkSnapshot_Subsystem.cpp`:
   unresolvable and orphaned its whole owned subtree. The sweep Resets and rescans the live
   `FFragment_SaveKey` view; that is lossless because the rebuild's own publish-back writes the fragment onto the
   entity it mapped, so the next rescan re-finds it.
+- **The saved dependents of a relay group are spread over its live channels.** Every saved channel row of a group shares
+  one SaveKey and maps to one live channel, but a channel and all it hosts is one Iris root object with a fixed size, so
+  rebuilding everything under that one channel dropped the first client to join (BusterBlock #3405). For a server-owned
+  group the loader therefore gives each row rebuilt directly under a channel its own channel
+  (`Snapshot/CkSnapshot_RelaySpread.h`, pure): heaviest row first, each to the channel with the fewest replicated objects,
+  within the group's entity capacity while one has room. A row's weight is the saved rows that replicate through it, so
+  children the save has no row for are not counted. `DoTryGet_OwnerForRow` is the one lookup, used for the spawn owner,
+  the build owner and `DoRestore_SavedOwnership`; the channel rows' own payloads and handles to them still resolve to the
+  mapped channel. When the group's limits call for more channels than are up, the loader spawns them at once and every
+  row still to be spawned or built waits, at most `kLoad_RelaySpreadWaitTicks` rebuild ticks (below the stall count, so
+  the wait cannot orphan a row), then spreads over the ready ones with a Warning. One Display line per group reports the
+  result. Player-owned groups are not spread.
 - **The rebuild ESCALATES to full-scope ticks instead of orphaning at kernel stall.** A row can legitimately depend
   on work the kernel cannot run: a multi-stage construction (EntityScript `Continue`) is finished by a GAME
   processor (`GatedDuringLoad` — the load policy is framework-kernel-only by design), and the identity it stamps on
@@ -660,7 +672,8 @@ as comments in `Subsystem/CkSnapshot_Subsystem.cpp`:
   Construct can run, but not necessarily the saved one: RuntimeSpawned scripts can override ContextOwner after spawn,
   and DefinitionBuilt items are rebuilt under a driver-bearing context owner (historically they waited for a feature
   payload — Inventory — to transfer LifetimeOwner later). `DoRestore_SavedOwnership` restores every resolvable hard
-  link once rebuild mapping has settled and before hydration; endpoints absent from `_SavedIdMap` keep their
+  link once rebuild mapping has settled and before hydration (a row's owner that is a relay channel resolves to the
+  channel the row was spread to); endpoints absent from `_SavedIdMap` keep their
   rebuild-time relationship.
 - **The saved world transform rides the entity table, not a `Produce` payload.** A payload handler would race
   `FProcessor_Transform_SyncFromActor`'s per-tick stomp on actor-backed entities. `DoApply_SavedTransforms` runs once
