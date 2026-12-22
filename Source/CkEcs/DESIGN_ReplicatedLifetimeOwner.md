@@ -17,9 +17,9 @@ while it lives on the server.
 
 Concrete case: a picked-up world item. The server transfers the item to the player's inventory
 (`CkInventory_RequestHandlers.cpp:171`) and destroys the world item. The client loses the item, and
-because `ck::inventory_net::ApplyNamedSnapshots` refuses a whole owner snapshot that names an
-invalid item (`CkInventory_NetSnapshot.h:75-79`), that player's inventories stop updating on the
-client until the server removes the item.
+`ck::inventory_net::ApplyNamedSnapshots` leaves an entry naming an invalid item out of the inventory
+it applies, so that item is missing from the player's inventory on the client while the server still
+lists it.
 
 The same gap exists for every caller of the transfer on a replicated entity (15 call sites: inventory
 add/split/remove, save-load restore, `CkSnapshot_Subsystem.cpp:1642`, procedural leg detach).
