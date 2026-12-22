@@ -95,11 +95,16 @@ namespace ck
                     ? Entry.Data.GetScriptStruct()->GetName()
                     : FString{TEXT("<invalid type>")};
 
+                const auto Description = Handler->DescribeNotReady
+                    ? Handler->DescribeNotReady(InHandle, Entry.Data) : FString{};
+                const auto WaitingOn = Description.IsEmpty()
+                    ? FString{TEXT("the feature it targets was never composed on this client")}
+                    : ck::Format_UE(TEXT("waiting on {}"), Description);
+
                 CK_TRIGGER_ENSURE(
                     TEXT("Replicated fragment [{}] on entity [{}] was never applied: Apply kept "
-                         "returning NotReady for [{}]s — the feature it targets was never composed "
-                         "on this client. Dropping the entry."),
-                    TypeName, InHandle, PendingForSeconds);
+                         "returning NotReady for [{}]s — {}. Dropping the entry."),
+                    TypeName, InHandle, PendingForSeconds, WaitingOn);
 
                 Entry._PendingApply = false;
                 Entry._PendingSinceRealTimeSeconds = 0.0;

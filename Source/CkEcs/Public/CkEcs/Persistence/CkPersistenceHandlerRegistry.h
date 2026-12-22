@@ -41,6 +41,9 @@ public:
         // Optional — dispatched (deferred) on NET removal. Like NetApply, never on the loading authority.
         TFunction<void(FCk_Handle& Entity)> NetRemove;
 
+        // Optional - what NetApply is waiting on, for the dispatcher's timeout ensure. READ-ONLY; empty = no detail.
+        TFunction<FString(FCk_Handle& Entity, const FInstancedStruct& NewData)> DescribeNotReady;
+
         // LOAD-PATH apply (authority-side hydration) via FProcessor_Hydration_Dispatch; OldData is always
         // unset (no coalescing). REQUIRED whenever Produce is set — reuse NetApply when it is authority-safe.
         TFunction<ECk_Persistence_ApplyResult(FCk_Handle& Entity,
@@ -88,6 +91,7 @@ public:
                             const FInstancedStruct& NewData, const TOptional<FInstancedStruct>& OldData)>;
     using FRemoveFn  = TFunction<void(FCk_Handle& Entity)>;
     using FProduceFn = TFunction<TOptional<FInstancedStruct>(FCk_Handle& Entity)>;
+    using FDescribeFn = TFunction<FString(FCk_Handle& Entity, const FInstancedStruct& NewData)>;
 
     // Required-slot wrappers: no default constructor, so OMITTING one of these in the braced args below is a COMPILE
     // ERROR rather than a runtime ensure. The is_constructible constraint excludes the wrapper type itself, so the
@@ -125,6 +129,7 @@ public:
         FRequiredPosture Posture;
         FRequiredApply   NetApply;
         FRemoveFn        NetRemove{};
+        FDescribeFn      DescribeNotReady{};
     };
     struct FArgs_SaveOnly
     {
@@ -138,6 +143,7 @@ public:
         FRequiredProduce Produce;
         FRequiredApply   SharedApply;
         FRemoveFn        NetRemove{};
+        FDescribeFn      DescribeNotReady{};
     };
     struct FArgs_NetAndSave_SplitApply
     {
@@ -146,6 +152,7 @@ public:
         FRequiredApply   NetApply;
         FRequiredApply   HydrationApply;
         FRemoveFn        NetRemove{};
+        FDescribeFn      DescribeNotReady{};
     };
 
     // Wire-only participation (never in the save file).

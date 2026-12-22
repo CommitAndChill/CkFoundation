@@ -371,6 +371,13 @@ public:
     TryGetContainerFragmentData(
         const FCk_Handle& InHandle) -> const TDataStruct*;
 
+    // Pure client only: hands an already received payload to its handler again, for a feature composed after the
+    // dispatcher gave up on it. False when there is nothing to re-apply.
+    template <typename TDataStruct>
+    static auto
+    TryReapplyContainerFragment(
+        FCk_Handle& InHandle) -> bool;
+
 };
 
 // --------------------------------------------------------------------------------------------------------------------
@@ -619,6 +626,37 @@ auto
     { return nullptr; }
 
     return Entry->Data.template GetPtr<TDataStruct>();
+}
+
+// --------------------------------------------------------------------------------------------------------------------
+
+template <typename TDataStruct>
+auto
+    UCk_Utils_Net_UE::
+    TryReapplyContainerFragment(
+        FCk_Handle& InHandle)
+    -> bool
+{
+    if (NOT InHandle.Has<TObjectPtr<UCk_Fragment_EntityReplicationDriver_Rep>>())
+    { return false; }
+
+    if (NOT Get_IsEntityNetMode_Client(InHandle) || Get_IsEntityNetMode_Host(InHandle))
+    { return false; }
+
+    auto* Driver = InHandle.Get<TObjectPtr<UCk_Fragment_EntityReplicationDriver_Rep>>().Get();
+
+    if (ck::Is_NOT_Valid(Driver))
+    { return false; }
+
+    auto* Entry = Driver->FindEntry(TDataStruct::StaticStruct());
+
+    if (Entry == nullptr)
+    { return false; }
+
+    Entry->_PendingApply = true;
+    Entry->_PendingSinceRealTimeSeconds = 0.0;
+    InHandle.AddOrGet<ck::FTag_RepFragments_PendingApply>();
+    return true;
 }
 
 // --------------------------------------------------------------------------------------------------------------------

@@ -20,7 +20,7 @@ auto
 }
 
 // Each named shape unwraps its designated-init args into an FHandler (an aggregate — designators must follow
-// declaration order: NetApply, NetRemove, HydrationApply, Produce, Posture). Omitted slots become empty
+// declaration order: NetApply, NetRemove, DescribeNotReady, HydrationApply, Produce, Posture). Omitted slots become empty
 // TFunctions. Each shape also ensures the DECLARED posture is one the shape can actually deliver: only the
 // registration site knows the intent, and a shape that contradicts it is an authoring error, not a preference.
 
@@ -38,9 +38,10 @@ auto
     { return; }
 
     RegisterLazyTyped<T_RepData>(FHandler{
-        .NetApply  = MoveTemp(InArgs.NetApply.Value),
-        .NetRemove = MoveTemp(InArgs.NetRemove),
-        .Posture   = InArgs.Posture.Value});
+        .NetApply         = MoveTemp(InArgs.NetApply.Value),
+        .NetRemove        = MoveTemp(InArgs.NetRemove),
+        .DescribeNotReady = MoveTemp(InArgs.DescribeNotReady),
+        .Posture          = InArgs.Posture.Value});
 }
 
 template <typename T_RepData>
@@ -77,11 +78,12 @@ auto
 
     // COPY the shared lambda into NetApply (initialized first, declaration order), then MOVE it into HydrationApply.
     RegisterLazyTyped<T_RepData>(FHandler{
-        .NetApply       = InArgs.SharedApply.Value,
-        .NetRemove      = MoveTemp(InArgs.NetRemove),
-        .HydrationApply = MoveTemp(InArgs.SharedApply.Value),
-        .Produce        = MoveTemp(InArgs.Produce.Value),
-        .Posture        = InArgs.Posture.Value});
+        .NetApply         = InArgs.SharedApply.Value,
+        .NetRemove        = MoveTemp(InArgs.NetRemove),
+        .DescribeNotReady = MoveTemp(InArgs.DescribeNotReady),
+        .HydrationApply   = MoveTemp(InArgs.SharedApply.Value),
+        .Produce          = MoveTemp(InArgs.Produce.Value),
+        .Posture          = InArgs.Posture.Value});
 }
 
 template <typename T_RepData>
@@ -98,9 +100,10 @@ auto
     { return; }
 
     RegisterLazyTyped<T_RepData>(FHandler{
-        .NetApply       = MoveTemp(InArgs.NetApply.Value),
-        .NetRemove      = MoveTemp(InArgs.NetRemove),
-        .HydrationApply = MoveTemp(InArgs.HydrationApply.Value),
-        .Produce        = MoveTemp(InArgs.Produce.Value),
-        .Posture        = InArgs.Posture.Value});
+        .NetApply         = MoveTemp(InArgs.NetApply.Value),
+        .NetRemove        = MoveTemp(InArgs.NetRemove),
+        .DescribeNotReady = MoveTemp(InArgs.DescribeNotReady),
+        .HydrationApply   = MoveTemp(InArgs.HydrationApply.Value),
+        .Produce          = MoveTemp(InArgs.Produce.Value),
+        .Posture          = InArgs.Posture.Value});
 }
