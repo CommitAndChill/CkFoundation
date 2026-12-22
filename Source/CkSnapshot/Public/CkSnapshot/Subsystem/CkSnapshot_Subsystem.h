@@ -15,6 +15,7 @@
 #include "CkSnapshot/SaveGame/CkSnapshot_Header.h"
 #include "CkSnapshot/SaveGame/CkSnapshot_SlotMeta.h"
 #include "CkSnapshot/Snapshot/CkSnapshot_LoadReport.h"
+#include "CkSnapshot/Snapshot/CkSnapshot_RelaySpread.h"
 #include "CkSnapshot/Snapshot/CkSnapshot_SaveReport.h"
 #include "CkSnapshot/Subsystem/CkSnapshot_Delegates.h"
 #include "CkSnapshot/Subsystem/CkSnapshot_Signals.h" // FCk_Delegate_Snapshot_OnLoadComplete
@@ -31,6 +32,7 @@
 // --------------------------------------------------------------------------------------------------------------------
 
 class AActor;
+class UCk_ActorRelay_Group_Subsystem_Base_UE;
 class UCk_LoadingProcess_Task_UE;
 
 // --------------------------------------------------------------------------------------------------------------------
@@ -428,6 +430,24 @@ private:
     auto DoGet_InitializationTypePath(const FString& InPath) const -> const FString&;
     auto DoRebuild_Tick() -> bool;                       // resolve/spawn each entry into _SavedIdMap; true == complete
     auto DoBind_PendingHydrationPromises(const FCk_Handle& InMappedHandle) -> void;
+
+    // Every saved channel row of a server-owned relay group maps to one live channel. The spread gives each row those
+    // channels hosted its own live channel instead, so the group does not come back under a single Iris root object.
+    struct FRelaySpread
+    {
+        TWeakObjectPtr<UCk_ActorRelay_Group_Subsystem_Base_UE> _Group;
+        ck::snapshot::relay_spread::FHostedRows _Rows;
+        TMap<uint32, FCk_Handle> _ChannelByDependent;
+        int32 _TargetChannels = 0;
+        int32 _WaitedTicks = 0;
+        bool _IsSettled = false;
+    };
+    auto DoBegin_RelaySpread(const FCk_Snapshot_V3_EntityEntry& InChannelRow, const FCk_Handle& InChannel) -> void;
+    auto DoTrySettle_RelaySpread(FRelaySpread& InOutSpread) -> void;
+    auto DoGet_HasOpenRelaySpread() const -> bool;
+    // The live owner for one row: the mapped owner, or the row's own channel when that owner is a spread group's. Invalid
+    // while the owner is unmapped or the spread is still waiting for its channels.
+    auto DoTryGet_OwnerForRow(uint32 InOwnerSavedId, uint32 InRowSavedId) const -> FCk_Handle;
     UFUNCTION()
     void
     DoOnRuntimeEntityScriptConstructed(
@@ -613,6 +633,7 @@ private:
     TMultiMap<FCk_Handle, FCk_Handle> _InitializationWaitingOnOwner;
     FCk_Snapshot_HeaderV3  _V3Header;
     TMap<uint32, FCk_Handle> _SavedIdMap;               // saved-id -> live handle (built during Rebuilding)
+    TMap<FGuid, FRelaySpread> _RelaySpreads;            // relay group SaveKey -> where its saved dependents go
     TSet<FCk_Handle> _MappedLiveEntities;               // every _SavedIdMap value — a live entity one row already claimed
     TSet<uint32> _SpawnedRuntimeIds;                    // RuntimeSpawned entries we already issued a spawn for
     TSet<FCk_Handle> _RuntimeEntityScriptsAwaitingConstruction; // mapped identity; not yet safe as a definition-build owner
@@ -706,6 +727,7 @@ private:
     static constexpr int32 kLoad_TravelFrameCap   = 600; // abort if the post-travel world never comes up
     static constexpr int32 kLoad_RebuildFrameCap  = 600; // hard cap if an entry never resolves/spawns
     static constexpr int32 kLoad_RebuildStallTicks = 30; // proceed early once no NEW entity maps for this many ticks
+    static constexpr int32 kLoad_RelaySpreadWaitTicks = 10; // rebuild ticks a spread waits for its channels; must stay under the stall
     static constexpr int32 kLoad_HydrateFrameCap  = 600; // abort if the hydration dispatcher never drains
     static constexpr int32 kLoad_SettleFrames     = 3;   // Draining floor: parked reconcile-destroys + freed Setups drain
 
