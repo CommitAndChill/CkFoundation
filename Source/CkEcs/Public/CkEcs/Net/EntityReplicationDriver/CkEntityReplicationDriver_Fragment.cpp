@@ -1132,6 +1132,16 @@ namespace ck::replication_host
     }
 
     auto
+        Exchange(
+            FProvider InProvider)
+        -> FProvider
+    {
+        auto Previous = MoveTemp(Get_Provider());
+        Get_Provider() = MoveTemp(InProvider);
+        return Previous;
+    }
+
+    auto
         TryGet_ProvidedHost(
             const FCk_Handle& InOwner,
             const TArray<FCk_EntityReplicationDriver_Spec>& InSpecs)

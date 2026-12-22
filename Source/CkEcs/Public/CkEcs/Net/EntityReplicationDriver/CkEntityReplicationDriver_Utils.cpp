@@ -6,6 +6,7 @@
 #include "CkEcs/EntityScript/CkEntityScript_Utils.h"
 #include "CkEcs/EntityBridge/CkEntityBridge_Utils.h"
 
+#include "CkEcs/Net/CkNet_Fragment.h"
 #include "CkEcs/Net/EntityReplicationDriver/CkEntityReplicationDriver_Fragment.h"
 #include "CkEcs/Net/EntityReplicationDriver/CkEntityReplicationDriver_BuildRecipe.h" // FFragment_BuildRecipe retention (definition-built entity recipe)
 #include "CkEcs/Net/ReplicatedFragmentContainer/CkReplicatedFragmentContainer.h" // FTag_RepFragments_PendingApply
@@ -68,25 +69,25 @@ namespace ck_entity_replication_driver_utils
     }
 
     auto
-        TryPin_ProvidedReplicationHost(
+        TryGet_ProvidedReplicationHost(
             const FCk_Handle& InOwner,
-            FCk_Handle& InNewEntity,
+            const FCk_Handle& InNewEntity,
             const TArray<FCk_EntityReplicationDriver_Spec>& InConstructionInfos)
-        -> void
+        -> AActor*
     {
         auto* ProvidedHost = ck::replication_host::TryGet_ProvidedHost(InOwner, InConstructionInfos);
 
         if (ck::Is_NOT_Valid(ProvidedHost, ck::IsValid_Policy_NullptrOnly{}))
-        { return; }
+        { return {}; }
 
         const auto* OwnerWorld = UCk_Utils_EntityLifetime_UE::Get_WorldForEntity(InOwner);
 
         CK_ENSURE_IF_NOT(ProvidedHost->GetWorld() == OwnerWorld,
             TEXT("Replication host provider returned Actor [{}] of World [{}] for owner [{}] of World [{}]; Entity [{}] keeps "
-                "its owner-derived host"), ProvidedHost, ProvidedHost->GetWorld(), InOwner, OwnerWorld, InNewEntity)
-        { return; }
+                "its owner's replication and host"), ProvidedHost, ProvidedHost->GetWorld(), InOwner, OwnerWorld, InNewEntity)
+        { return {}; }
 
-        UCk_Utils_Net_UE::Request_PinReplicationHost(InNewEntity, ProvidedHost);
+        return ProvidedHost;
     }
 
     auto
@@ -357,8 +358,8 @@ auto
         { return {}; }
     }
 
-    const auto EntityReplication = UCk_Utils_Net_UE::Get_EntityReplication(InHandle);
-    const auto HasRequiredReplicationDriver = EntityReplication == ECk_Replication::DoesNotReplicate
+    const auto OwnerReplication = UCk_Utils_Net_UE::Get_EntityReplication(InHandle);
+    const auto HasRequiredReplicationDriver = OwnerReplication == ECk_Replication::DoesNotReplicate
         || InHandle.Has<TObjectPtr<UCk_Fragment_EntityReplicationDriver_Rep>>();
     CK_ENSURE_IF_NOT(HasRequiredReplicationDriver,
         TEXT("Entity [{}] does NOT have a ReplicationDriver. Unable to proceed with Replication."),
@@ -371,8 +372,18 @@ auto
 
     UCk_Utils_Net_UE::Copy(InHandle, NewEntity);
 
-    if (EntityReplication != ECk_Replication::DoesNotReplicate)
-    { ck_entity_replication_driver_utils::TryPin_ProvidedReplicationHost(InHandle, NewEntity, ConstructionInfos); }
+    if (auto* ProvidedHost = ck_entity_replication_driver_utils::TryGet_ProvidedReplicationHost(InHandle, NewEntity, ConstructionInfos);
+        ck::IsValid(ProvidedHost, ck::IsValid_Policy_NullptrOnly{}))
+    { UCk_Utils_Net_UE::Request_PinReplicationHost(NewEntity, ProvidedHost); }
+
+    const auto EntityReplication = NewEntity.Has<ck::FFragment_ReplicationHost>() ? ECk_Replication::Replicates : OwnerReplication;
+
+    if (EntityReplication != OwnerReplication)
+    {
+        const auto& OwnerConnectionSettings = InHandle.Get<ck::FFragment_Net_Params>().Get_ConnectionSettings();
+        NewEntity.AddOrReplace<ck::FFragment_Net_Params>(FCk_Net_ConnectionSettings{
+            EntityReplication, OwnerConnectionSettings.Get_NetMode(), OwnerConnectionSettings.Get_NetRole()});
+    }
 
     TryAdd(NewEntity);
 
@@ -397,8 +408,12 @@ auto
         NewEntity.Add<ck::FFragment_BuildRecipe>(TStrongObjectPtr<UCk_BuildRecipe_UE>{Recipe});
     }
 
-    // Non-replicated owners: entity was built successfully, skip replication setup.
     if (EntityReplication == ECk_Replication::DoesNotReplicate)
+    { return NewEntity; }
+
+    CK_ENSURE_IF_NOT(Has(NewEntity),
+        TEXT("Entity [{}] built under [{}] replicates but has no ReplicationDriver; no client will receive it"),
+        NewEntity, InHandle)
     { return NewEntity; }
 
     switch (const auto NetMode = UCk_Utils_Net_UE::Get_EntityNetMode(InHandle))

@@ -160,6 +160,11 @@ namespace ck::replication_host
     CKECS_API auto
     Unregister() -> void;
 
+    // Installs InProvider (empty allowed) and returns the one it replaced, for a test that restores it
+    CKECS_API auto
+    Exchange(
+        FProvider InProvider) -> FProvider;
+
     CKECS_API auto
     TryGet_ProvidedHost(
         const FCk_Handle& InOwner,
