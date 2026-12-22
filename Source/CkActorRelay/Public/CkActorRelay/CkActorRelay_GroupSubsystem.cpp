@@ -51,6 +51,22 @@ auto
 
 auto
     UCk_ActorRelay_Group_Subsystem_Base_UE::
+    Get_MaxReplicatedObjectsPerChannel() const
+    -> int32
+{
+    return 0;
+}
+
+auto
+    UCk_ActorRelay_Group_Subsystem_Base_UE::
+    Get_AllowsOverflowWhenPoolIsFull() const
+    -> bool
+{
+    return false;
+}
+
+auto
+    UCk_ActorRelay_Group_Subsystem_Base_UE::
     Get_SelectionAlgorithm() const
     -> ECk_ActorRelay_SelectionAlgorithm
 {
@@ -246,14 +262,7 @@ auto
             if (_ServerChannels.Num() == 0)
             { return {}; }
 
-            auto Result = DoSelectChannel_FromPool(_ServerChannels, _ServerRoundRobinIndex);
-
-            if (ck::Is_NOT_Valid(Result))
-            {
-                DoMaybeGrowPool(_ServerChannels, nullptr);
-            }
-
-            return Result;
+            return DoAcquireChannel_FromPool(_ServerChannels, _ServerRoundRobinIndex, nullptr);
         }
         case ECk_ActorRelay_AcquireKind::ForPlayer:
         {
@@ -266,14 +275,7 @@ auto
             { return {}; }
 
             auto& RoundRobinIndex = _PlayerRoundRobinIndices.FindOrAdd(PlayerState, 0);
-            auto Result = DoSelectChannel_FromPool(*FoundPool, RoundRobinIndex);
-
-            if (ck::Is_NOT_Valid(Result))
-            {
-                DoMaybeGrowPool(*FoundPool, PlayerState);
-            }
-
-            return Result;
+            return DoAcquireChannel_FromPool(*FoundPool, RoundRobinIndex, PlayerState);
         }
         case ECk_ActorRelay_AcquireKind::Any:
         {
@@ -286,6 +288,12 @@ auto
                         ck::IsValid(Result))
                     { return Result; }
                 }
+            }
+            for (const auto& [PlayerState, Pool] : _PlayerChannels)
+            {
+                if (auto Result = DoSelectChannel_OverLimit(Pool);
+                    ck::IsValid(Result))
+                { return Result; }
             }
             return {};
         }
@@ -341,7 +349,72 @@ auto
     return Channels;
 }
 
+auto
+    UCk_ActorRelay_Group_Subsystem_Base_UE::
+    Get_ServerChannelCount_ForLoad(
+        int32 InEntities,
+        int32 InReplicatedObjects) const
+    -> int32
+{
+    auto Needed = 0;
+
+    if (const auto MaxEntities = Get_MaxEntitiesPerChannel();
+        MaxEntities > 0)
+    { Needed = FMath::Max(Needed, FMath::DivideAndRoundUp(InEntities, MaxEntities)); }
+
+    if (const auto MaxReplicatedObjects = Get_MaxReplicatedObjectsPerChannel();
+        MaxReplicatedObjects > 0)
+    { Needed = FMath::Max(Needed, FMath::DivideAndRoundUp(InReplicatedObjects, MaxReplicatedObjects)); }
+
+    return FMath::Max(_ServerChannels.Num(), FMath::Min(Needed, Get_ChannelCount()));
+}
+
+auto
+    UCk_ActorRelay_Group_Subsystem_Base_UE::
+    Request_EnsureServerChannels(
+        int32 InChannelCount)
+    -> void
+{
+    CK_ENSURE_IF_NOT(Get_OwnershipPolicy() == ECk_ActorRelay_OwnershipPolicy::ServerOwned,
+        TEXT("Request_EnsureServerChannels() called on a PlayerOwned group [{}]. It has no server channels."),
+        Get_GroupTag())
+    { return; }
+
+    if (GetWorld()->IsNetMode(NM_Client))
+    { return; }
+
+    const auto NumMissing = FMath::Min(InChannelCount, Get_ChannelCount()) - _ServerChannels.Num();
+
+    if (NumMissing <= 0)
+    { return; }
+
+    ck::actorrelay::Log(TEXT("Growing pool for group [{}] by [{}] to [{}] channels (known load)"),
+        Get_GroupTag(), NumMissing, _ServerChannels.Num() + NumMissing);
+
+    for (auto Index = 0; Index < NumMissing; ++Index)
+    {
+        [[maybe_unused]] auto Channel = DoSpawnAndRegister_Channel();
+    }
+}
+
 // --------------------------------------------------------------------------------------------------------------------
+
+auto
+    UCk_ActorRelay_Group_Subsystem_Base_UE::
+    DoAcquireChannel_FromPool(
+        TArray<TObjectPtr<ACk_ActorRelay_UE>>& InPool,
+        int32& InOutRoundRobinIndex,
+        APlayerState* InOwnerPlayerState)
+    -> FCk_ActorRelay_ChannelResult
+{
+    if (auto Result = DoSelectChannel_FromPool(InPool, InOutRoundRobinIndex);
+        ck::IsValid(Result))
+    { return Result; }
+
+    DoMaybeGrowPool(InPool, InOwnerPlayerState);
+
+    return DoSelectChannel_OverLimit(InPool);
+}
 
 auto
     UCk_ActorRelay_Group_Subsystem_Base_UE::
@@ -350,7 +423,6 @@ auto
         int32& InOutRoundRobinIndex) const
     -> FCk_ActorRelay_ChannelResult
 {
-    const auto MaxEntities = Get_MaxEntitiesPerChannel();
     const auto Algorithm = Get_SelectionAlgorithm();
 
     if (Algorithm == ECk_ActorRelay_SelectionAlgorithm::LeastLoaded)
@@ -366,10 +438,10 @@ auto
             if (NOT UCk_Utils_EntityBridge_UE::Get_HasEntity(Channel))
             { continue; }
 
-            const auto EntityCount = DoGet_EntityCountOnChannel(Channel);
-
-            if (MaxEntities > 0 && EntityCount >= MaxEntities)
+            if (DoGet_IsChannelFull(Channel))
             { continue; }
+
+            const auto EntityCount = DoGet_EntityCountOnChannel(Channel);
 
             if (EntityCount < BestCount)
             {
@@ -385,31 +457,6 @@ auto
         return FCk_ActorRelay_ChannelResult{TWeakObjectPtr<ACk_ActorRelay_UE>(BestChannel), ChannelEntity};
     }
 
-    if (MaxEntities > 0)
-    {
-        auto TriedCount = 0;
-
-        while (TriedCount < InPool.Num())
-        {
-            InOutRoundRobinIndex = UCk_Utils_Arithmetic_UE::Get_Increment_WithWrap(
-                InOutRoundRobinIndex, FCk_IntRange{0, InPool.Num()});
-
-            auto Channel = InPool[InOutRoundRobinIndex];
-
-            if (ck::IsValid(Channel) &&
-                UCk_Utils_EntityBridge_UE::Get_HasEntity(Channel) &&
-                DoGet_EntityCountOnChannel(Channel) < MaxEntities)
-            {
-                const auto ChannelEntity = UCk_Utils_EntityBridge_UE::TryGet_Entity(Channel);
-                return FCk_ActorRelay_ChannelResult{TWeakObjectPtr<ACk_ActorRelay_UE>(Channel), ChannelEntity};
-            }
-
-            TriedCount++;
-        }
-
-        return {};
-    }
-
     auto TriedCount = 0;
 
     while (TriedCount < InPool.Num())
@@ -418,7 +465,7 @@ auto
             InOutRoundRobinIndex, FCk_IntRange{0, InPool.Num()});
 
         if (auto Channel = InPool[InOutRoundRobinIndex];
-            ck::IsValid(Channel) && UCk_Utils_EntityBridge_UE::Get_HasEntity(Channel))
+            ck::IsValid(Channel) && UCk_Utils_EntityBridge_UE::Get_HasEntity(Channel) && NOT DoGet_IsChannelFull(Channel))
         {
             const auto ChannelEntity = UCk_Utils_EntityBridge_UE::TryGet_Entity(Channel);
             return FCk_ActorRelay_ChannelResult{TWeakObjectPtr<ACk_ActorRelay_UE>(Channel), ChannelEntity};
@@ -428,6 +475,90 @@ auto
     }
 
     return {};
+}
+
+auto
+    UCk_ActorRelay_Group_Subsystem_Base_UE::
+    DoSelectChannel_OverLimit(
+        const TArray<TObjectPtr<ACk_ActorRelay_UE>>& InPool)
+    -> FCk_ActorRelay_ChannelResult
+{
+    const auto MaxEntities = Get_MaxEntitiesPerChannel();
+    const auto MaxReplicatedObjects = Get_MaxReplicatedObjectsPerChannel();
+
+    if (MaxReplicatedObjects <= 0 && NOT Get_AllowsOverflowWhenPoolIsFull())
+    { return {}; }
+
+    const auto PoolIsAtCap = InPool.Num() >= Get_ChannelCount();
+
+    auto EveryChannelIsReady = true;
+    auto LeastObjects = static_cast<ACk_ActorRelay_UE*>(nullptr);
+    auto LeastEntities = static_cast<ACk_ActorRelay_UE*>(nullptr);
+
+    for (const auto& Channel : InPool)
+    {
+        if (ck::Is_NOT_Valid(Channel))
+        { continue; }
+
+        if (NOT UCk_Utils_EntityBridge_UE::Get_HasEntity(Channel))
+        {
+            EveryChannelIsReady = false;
+            continue;
+        }
+
+        const auto EntityCount = DoGet_EntityCountOnChannel(Channel);
+
+        if (LeastEntities == nullptr || EntityCount < DoGet_EntityCountOnChannel(LeastEntities))
+        { LeastEntities = Channel; }
+
+        if (MaxEntities > 0 && EntityCount >= MaxEntities)
+        { continue; }
+
+        if (LeastObjects == nullptr || Channel->Get_ReplicatedObjectCount() < LeastObjects->Get_ReplicatedObjectCount())
+        { LeastObjects = Channel; }
+    }
+
+    if (MaxReplicatedObjects > 0 && LeastObjects != nullptr)
+    {
+        if (PoolIsAtCap && EveryChannelIsReady && NOT _HasReportedOverBudgetAtCap)
+        {
+            _HasReportedOverBudgetAtCap = true;
+            ck::actorrelay::Display(TEXT("Group [{}] is at its cap of [{}] channels and each is at or over its target of [{}] replicated "
+                "objects (the lightest has [{}]). Acquires keep going to the lightest channel"),
+                Get_GroupTag(), Get_ChannelCount(), MaxReplicatedObjects, LeastObjects->Get_ReplicatedObjectCount());
+        }
+
+        return FCk_ActorRelay_ChannelResult{TWeakObjectPtr<ACk_ActorRelay_UE>(LeastObjects),
+            UCk_Utils_EntityBridge_UE::TryGet_Entity(LeastObjects)};
+    }
+
+    if (NOT Get_AllowsOverflowWhenPoolIsFull() || NOT PoolIsAtCap || NOT EveryChannelIsReady || LeastEntities == nullptr)
+    { return {}; }
+
+    if (NOT _HasReportedOverflow)
+    {
+        _HasReportedOverflow = true;
+        ck::actorrelay::Warning(TEXT("Group [{}] is full: [{}] of [{}] channels, each with [{}] entities or more (the emptiest has [{}]). "
+            "Acquires now go over that capacity, to the channel with the fewest entities"),
+            Get_GroupTag(), InPool.Num(), Get_ChannelCount(), MaxEntities, DoGet_EntityCountOnChannel(LeastEntities));
+    }
+
+    return FCk_ActorRelay_ChannelResult{TWeakObjectPtr<ACk_ActorRelay_UE>(LeastEntities),
+        UCk_Utils_EntityBridge_UE::TryGet_Entity(LeastEntities)};
+}
+
+auto
+    UCk_ActorRelay_Group_Subsystem_Base_UE::
+    DoGet_IsChannelFull(
+        ACk_ActorRelay_UE* InChannelActor) const
+    -> bool
+{
+    if (const auto MaxEntities = Get_MaxEntitiesPerChannel();
+        MaxEntities > 0 && DoGet_EntityCountOnChannel(InChannelActor) >= MaxEntities)
+    { return true; }
+
+    const auto MaxReplicatedObjects = Get_MaxReplicatedObjectsPerChannel();
+    return MaxReplicatedObjects > 0 && InChannelActor->Get_ReplicatedObjectCount() >= MaxReplicatedObjects;
 }
 
 auto
@@ -457,11 +588,8 @@ auto
     if (GetWorld()->IsNetMode(NM_Client))
     { return; }
 
-    const auto MaxEntities = Get_MaxEntitiesPerChannel();
-
-    // Unlimited-capacity groups (e.g. Generic, MaxEntities == 0) host everything on a single
-    // channel, so there is no saturation to react to — the warm pool is their steady state.
-    if (MaxEntities <= 0)
+    // Without an entity capacity or a replicated-object budget no channel is ever full: the warm pool is the steady state
+    if (Get_MaxEntitiesPerChannel() <= 0 && Get_MaxReplicatedObjectsPerChannel() <= 0)
     { return; }
 
     if (InPool.Num() >= Get_ChannelCount())
@@ -474,13 +602,13 @@ auto
         const auto IsReadyAndFull =
             ck::IsValid(Channel) &&
             UCk_Utils_EntityBridge_UE::Get_HasEntity(Channel) &&
-            DoGet_EntityCountOnChannel(Channel) >= MaxEntities;
+            DoGet_IsChannelFull(Channel);
 
         if (NOT IsReadyAndFull)
         { return; }
     }
 
-    ck::actorrelay::Log(TEXT("Growing pool for group [{}] to [{}] channels (capacity-driven)"),
+    ck::actorrelay::Log(TEXT("Growing pool for group [{}] to [{}] channels (every channel is at a limit)"),
         Get_GroupTag(), InPool.Num() + 1);
 
     if (ck::IsValid(InOwnerPlayerState))
@@ -748,6 +876,8 @@ auto
 
     _ServerRoundRobinIndex = 0;
     _PlayerRoundRobinIndices.Reset();
+    _HasReportedOverBudgetAtCap = false;
+    _HasReportedOverflow = false;
 
     _ServerChannels = ck::algo::Filter(_ServerChannels, [&](const ACk_ActorRelay_UE* InChannel)
     {

@@ -28,6 +28,9 @@ public:
     Get_ChannelCount() const -> int32 override;
 
     auto
+    Get_MaxReplicatedObjectsPerChannel() const -> int32 override;
+
+    auto
     Get_SelectionAlgorithm() const -> ECk_ActorRelay_SelectionAlgorithm override;
 };
 
