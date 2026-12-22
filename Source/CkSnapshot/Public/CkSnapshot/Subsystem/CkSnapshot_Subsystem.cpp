@@ -8,6 +8,8 @@
 #include "CkSnapshot/Subsystem/CkSnapshot_LoadState.h" // the ready-to-resume fact clients read
 #include "CkSnapshot/Subsystem/CkSnapshot_Signals.h"
 
+#include "CkActorRelay/CkActorRelay_Actor.h"
+#include "CkActorRelay/CkActorRelay_GroupSubsystem.h"
 #include "CkActorRelay/CkActorRelay_Utils.h" // Request_AcquireChannel — the fact's net-correlated carrier
 
 #include "CkLoadingScreen/LoadingProcess/CkLoadingProcess_Task.h" // the screen the whole load holds up
@@ -727,6 +729,7 @@ void
     _PendingLoadStateChannel = FCk_Handle_PendingActorRelay{};
 
     _SavedIdMap.Reset();
+    _RelaySpreads.Reset();
     _MappedLiveEntities.Reset();
     _PendingHydrationPromises.Reset();
     _SpawnedRuntimeIds.Reset();
@@ -1066,6 +1069,148 @@ auto
 
 auto
     UCk_Snapshot_Subsystem_UE::
+    DoBegin_RelaySpread(
+        const FCk_Snapshot_V3_EntityEntry& InChannelRow,
+        const FCk_Handle& InChannel)
+    -> void
+{
+    if (NOT InChannel.Has<FFragment_SaveKey>() || NOT InChannel.Get<FFragment_SaveKey>().Get_IsSharedRendezvousGroup())
+    { return; }
+
+    const auto& Key = InChannelRow.Get_SaveKey();
+    if (_RelaySpreads.Contains(Key))
+    { return; }
+
+    const auto* ChannelActor = Cast<ACk_ActorRelay_UE>(UCk_Utils_EntityBridge_UE::TryGet_Actor(InChannel));
+    if (ck::Is_NOT_Valid(ChannelActor))
+    { return; }
+
+    auto* Group = ChannelActor->Get_GroupSubsystem().Get();
+    if (ck::Is_NOT_Valid(Group) || Group->Get_OwnershipPolicy() != ECk_ActorRelay_OwnershipPolicy::ServerOwned)
+    { return; }
+
+    auto ChannelRows = TSet<uint32>{};
+    for (const auto& Entry : _V3Tables.Get_Entities())
+    {
+        if (Entry.Get_Provenance() == ECk_Snapshot_V3_Provenance::EngineOwned && Entry.Get_SaveKey() == Key)
+        { ChannelRows.Add(Entry.Get_SavedId()); }
+    }
+
+    auto& Spread = _RelaySpreads.Add(Key);
+    Spread._Group = Group;
+    Spread._Rows = ck::snapshot::relay_spread::Get_HostedRows(_V3Tables.Get_Entities(), ChannelRows);
+
+    if (Spread._Rows._Dependents.IsEmpty())
+    {
+        Spread._IsSettled = true;
+        return;
+    }
+
+    auto TotalWeight = 0;
+    for (const auto& Dependent : Spread._Rows._Dependents)
+    { TotalWeight += Dependent._Weight; }
+
+    Spread._TargetChannels = Group->Get_ServerChannelCount_ForLoad(Spread._Rows._Dependents.Num(), TotalWeight);
+    Group->Request_EnsureServerChannels(Spread._TargetChannels);
+
+    DoTrySettle_RelaySpread(Spread);
+}
+
+auto
+    UCk_Snapshot_Subsystem_UE::
+    DoTrySettle_RelaySpread(
+        FRelaySpread& InOutSpread)
+    -> void
+{
+    const auto* Group = InOutSpread._Group.Get();
+    if (ck::Is_NOT_Valid(Group))
+    {
+        InOutSpread._IsSettled = true;
+        return;
+    }
+
+    const auto Channels = Group->Get_ServerChannels();
+    if (Channels.Num() < InOutSpread._TargetChannels)
+    {
+        if (InOutSpread._WaitedTicks < kLoad_RelaySpreadWaitTicks)
+        { return; }
+
+        ck::snapshot::Warning(TEXT("v3 load: relay group [{}] has [{}] of the [{}] channels its saved entities need after [{}] rebuild "
+            "ticks. They are spread over the ready ones"),
+            Group->Get_GroupTag(), Channels.Num(), InOutSpread._TargetChannels, InOutSpread._WaitedTicks);
+    }
+
+    InOutSpread._IsSettled = true;
+
+    auto Loads = TArray<ck::snapshot::relay_spread::FChannelLoad>{};
+    for (const auto& Channel : Channels)
+    {
+        Loads.Add(ck::snapshot::relay_spread::FChannelLoad{Channel.Get_ChannelActor()->Get_ReplicatedObjectCount(),
+            UCk_Utils_EntityLifetime_UE::Get_LifetimeDependents(Channel.Get_ChannelEntity()).Num()});
+    }
+
+    for (const auto& [SavedId, ChannelIndex] : ck::snapshot::relay_spread::Get_Packing(
+        InOutSpread._Rows._Dependents, Loads, Group->Get_MaxEntitiesPerChannel()))
+    { InOutSpread._ChannelByDependent.Add(SavedId, Channels[ChannelIndex].Get_ChannelEntity()); }
+
+    auto TotalWeight = 0;
+    for (const auto& Dependent : InOutSpread._Rows._Dependents)
+    { TotalWeight += Dependent._Weight; }
+
+    auto Lightest = Loads.IsEmpty() ? 0 : TNumericLimits<int32>::Max();
+    auto Heaviest = 0;
+    for (const auto& Load : Loads)
+    {
+        Lightest = FMath::Min(Lightest, Load._ReplicatedObjects);
+        Heaviest = FMath::Max(Heaviest, Load._ReplicatedObjects);
+    }
+
+    ck::snapshot::Display(TEXT("v3 load: relay group [{}] spreads [{}] saved dependents (weight [{}]) over [{}] channels (target [{}]); "
+        "heaviest channel [{}], lightest [{}]"),
+        Group->Get_GroupTag(), InOutSpread._Rows._Dependents.Num(), TotalWeight, Channels.Num(), InOutSpread._TargetChannels,
+        Heaviest, Lightest);
+}
+
+auto
+    UCk_Snapshot_Subsystem_UE::
+    DoGet_HasOpenRelaySpread() const
+    -> bool
+{
+    for (const auto& [Key, Spread] : _RelaySpreads)
+    {
+        if (NOT Spread._IsSettled)
+        { return true; }
+    }
+    return false;
+}
+
+auto
+    UCk_Snapshot_Subsystem_UE::
+    DoTryGet_OwnerForRow(
+        uint32 InOwnerSavedId,
+        uint32 InRowSavedId) const
+    -> FCk_Handle
+{
+    const auto* Mapped = _SavedIdMap.Find(InOwnerSavedId);
+    if (Mapped == nullptr || ck::Is_NOT_Valid(*Mapped))
+    { return {}; }
+
+    const auto* Spread = Mapped->Has<FFragment_SaveKey>()
+        ? _RelaySpreads.Find(Mapped->Get<FFragment_SaveKey>().Get_Key())
+        : nullptr;
+    if (Spread == nullptr)
+    { return *Mapped; }
+
+    if (NOT Spread->_IsSettled)
+    { return {}; }
+
+    const auto* Dependent = Spread->_Rows._DependentByRow.Find(InRowSavedId);
+    const auto* Channel = Dependent != nullptr ? Spread->_ChannelByDependent.Find(*Dependent) : nullptr;
+    return Channel != nullptr && ck::IsValid(*Channel) ? *Channel : *Mapped;
+}
+
+auto
+    UCk_Snapshot_Subsystem_UE::
     DoRebuild_Tick()
     -> bool
 {
@@ -1100,11 +1245,29 @@ auto
     // actor's own Tick, OUTSIDE this window — there, only construction cascades are admitted.
     const auto LoaderSpawnWindow = FCk_ScopedLoaderSpawnWindow{EcsWorld};
 
+    for (auto& [Key, Spread] : _RelaySpreads)
+    {
+        if (Spread._IsSettled)
+        { continue; }
+
+        ++Spread._WaitedTicks;
+        DoTrySettle_RelaySpread(Spread);
+    }
+
     for (const auto& Entry : _V3Tables.Get_Entities())
     {
         const auto SavedId = Entry.Get_SavedId();
         if (_SavedIdMap.Contains(SavedId) || _SkippedIds.Contains(SavedId))
         { continue; } // already settled (mapped or deliberately skipped)
+
+        // Every row waits for an open spread, not only the rows under its channels: spawn params are remapped once, when
+        // their row spawns, so a row that overtook the one its params name would lose that reference for good.
+        if ((Entry.Get_Provenance() == ECk_Snapshot_V3_Provenance::RuntimeSpawned ||
+            Entry.Get_Provenance() == ECk_Snapshot_V3_Provenance::DefinitionBuilt) && DoGet_HasOpenRelaySpread())
+        {
+            AnyUnresolved = true;
+            continue;
+        }
 
         auto Resolved = FCk_Handle{};
 
@@ -1323,13 +1486,12 @@ auto
 
                             if (_PersistedIds.Contains(OwnerSavedId))
                             {
-                                const auto* MappedOwner = _SavedIdMap.Find(OwnerSavedId);
-                                if (MappedOwner == nullptr || ck::Is_NOT_Valid(*MappedOwner))
+                                Owner = DoTryGet_OwnerForRow(OwnerSavedId, SavedId);
+                                if (ck::Is_NOT_Valid(Owner))
                                 {
                                     AnyUnresolved = true; // persisted owner not mapped yet — retry next tick
                                     break;
                                 }
-                                Owner = *MappedOwner;
                             }
                         }
 
@@ -1386,8 +1548,8 @@ auto
                         DoRecord_Skip(Entry, ECk_Snapshot_SkipReason::OwnerNotPersisted);
                         break;
                     }
-                    const auto* MappedOwner = _SavedIdMap.Find(OwnerSavedId);
-                    if (MappedOwner == nullptr || ck::Is_NOT_Valid(*MappedOwner))
+                    const auto MappedOwner = DoTryGet_OwnerForRow(OwnerSavedId, SavedId);
+                    if (ck::Is_NOT_Valid(MappedOwner))
                     {
                         AnyUnresolved = true; // owner not mapped yet — retry next tick (owners precede dependents)
                         break;
@@ -1458,10 +1620,10 @@ auto
 
                     // Via the lifetime owner ⇒ mirror production by building under ITS context owner.
                     auto BuildOwner = bBuildViaContextOwner
-                        ? *MappedOwner
-                        : UCk_Utils_ContextOwner_UE::Get_ContextOwner(*MappedOwner);
+                        ? MappedOwner
+                        : UCk_Utils_ContextOwner_UE::Get_ContextOwner(MappedOwner);
                     if (ck::Is_NOT_Valid(BuildOwner))
-                    { BuildOwner = *MappedOwner; }
+                    { BuildOwner = MappedOwner; }
 
                     if (_RuntimeEntityScriptsAwaitingConstruction.Contains(BuildOwner))
                     {
@@ -1528,6 +1690,9 @@ auto
             _SavedIdMap.Add(SavedId, Resolved);
             _MappedLiveEntities.Add(Resolved);
             DoBind_PendingHydrationPromises(Resolved);
+
+            if (Entry.Get_Provenance() == ECk_Snapshot_V3_Provenance::EngineOwned)
+            { DoBegin_RelaySpread(Entry, Resolved); }
         }
         else if (NOT _SkippedIds.Contains(SavedId))
         { AnyUnresolved = true; } // still pending (bridge linking, owner not yet mapped) — retry next tick
@@ -1737,28 +1902,27 @@ auto
         if (const auto OwnerSavedId = Entry.Get_LifetimeOwnerSavedId();
             OwnerSavedId != ck_snapshot_subsystem::k_NoEntity)
         {
-            const auto* SavedOwner = _SavedIdMap.Find(OwnerSavedId);
-            if (SavedOwner != nullptr && ck::IsValid(*SavedOwner) &&
-                Entity.Has<ck::FFragment_LifetimeOwner>())
+            const auto SavedOwner = DoTryGet_OwnerForRow(OwnerSavedId, Entry.Get_SavedId());
+            if (ck::IsValid(SavedOwner) && Entity.Has<ck::FFragment_LifetimeOwner>())
             {
                 const auto CurrentOwner = UCk_Utils_EntityLifetime_UE::Get_LifetimeOwner(Entity);
-                if (CurrentOwner != *SavedOwner)
-                { UCk_Utils_EntityLifetime_UE::Request_TransferLifetimeOwner(Entity, *SavedOwner); }
+                if (CurrentOwner != SavedOwner)
+                { UCk_Utils_EntityLifetime_UE::Request_TransferLifetimeOwner(Entity, SavedOwner); }
             }
         }
 
         if (const auto ContextSavedId = Entry.Get_ContextOwnerSavedId();
             ContextSavedId != ck_snapshot_subsystem::k_NoEntity)
         {
-            const auto* SavedContext = _SavedIdMap.Find(ContextSavedId);
-            if (SavedContext != nullptr && ck::IsValid(*SavedContext))
+            const auto SavedContext = DoTryGet_OwnerForRow(ContextSavedId, Entry.Get_SavedId());
+            if (ck::IsValid(SavedContext))
             {
                 const auto CurrentContext = UCk_Utils_ContextOwner_UE::Has(Entity)
                     ? UCk_Utils_ContextOwner_UE::Get_ContextOwner(Entity)
                     : FCk_Handle{};
 
-                if (CurrentContext != *SavedContext)
-                { UCk_Utils_ContextOwner_UE::Request_Override(Entity, *SavedContext, {}); }
+                if (CurrentContext != SavedContext)
+                { UCk_Utils_ContextOwner_UE::Request_Override(Entity, SavedContext, {}); }
             }
         }
     }
@@ -3812,6 +3976,7 @@ auto
     _PendingTeardownRoots.Reset();
     _V3Tables = FCk_Snapshot_V3_Tables{};
     _SavedIdMap.Reset();
+    _RelaySpreads.Reset();
     _MappedLiveEntities.Reset();
     _SpawnedRuntimeIds.Reset();
     _RuntimeEntityScriptsAwaitingConstruction.Reset();
