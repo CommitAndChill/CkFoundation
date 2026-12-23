@@ -4,14 +4,19 @@
 #include "CkCore/Payload/CkPayload.h"
 #include "CkCore/Validation/CkIsValid.h"
 
+#include "CkInventory/CkInventory_Log.h"
 #include "CkInventory/Inventory/CkInventory_RequestHandlers.h"
 #include "CkInventory/Inventory/CkInventory_Utils.h"
+#include "CkInventory/Item/CkItem_Definition.h"
+#include "CkInventory/Item/CkItem_Utils.h"
 // Full defs for the churn's RunAfter (forward-declared in the header) — registration ordering needs them.
 #include "CkInventory/Inventory/Spatial/CkInventory_Spatial_Processor.h"
 #include "CkInventory/Inventory/DataOnly/CkInventory_DataOnly_Processor.h"
 
 #include "CkEcs/ContextOwner/CkContextOwner_Utils.h"
 #include "CkEcs/EntityLifetime/CkEntityLifetime_Utils.h"
+#include "CkEcs/EntityScript/CkEntityScript.h"
+#include "CkEcs/EntityScript/CkEntityScript_Fragment.h"
 #include "CkEcs/Net/EntityReplicationDriver/CkEntityReplicationDriver_Utils.h"
 #include "CkEcs/Scheduler/CkProcessorRegistration.h"
 
@@ -54,7 +59,22 @@ namespace ck::inventory_processor
             InInventory, InItem,
             UCk_Utils_ContextOwner_UE::Has(InItem) ? UCk_Utils_ContextOwner_UE::Get_ContextOwner(InItem) : FCk_Handle{},
             UCk_Utils_EntityLifetime_UE::Get_LifetimeOwner(InInventory))
-        { InItem.Add<FTag_InventoryItem_MissingReplicationDriverReported>(); }
+        {
+            const auto ContextOwner = UCk_Utils_ContextOwner_UE::Has(InItem) ? UCk_Utils_ContextOwner_UE::Get_ContextOwner(InItem) : FCk_Handle{};
+            const auto LifetimeOwner = UCk_Utils_EntityLifetime_UE::Get_LifetimeOwner(InInventory);
+            const auto* Definition = InItem.Has<FFragment_InventoryItem>() ? UCk_Utils_Item_UE::Get_Definition(InItem) : nullptr;
+            const auto* OwnerScript = ck::IsValid(LifetimeOwner, ck::IsValid_Policy_IncludePendingKill{}) && LifetimeOwner.Has<FFragment_EntityScript>()
+                ? LifetimeOwner.Get<FFragment_EntityScript, ck::IsValid_Policy_IncludePendingKill>().Get_Script().Get()
+                : nullptr;
+
+            ck::inventory::Display(
+                TEXT("[DriverlessItem] inventory=[{}] inventory-name=[{}] item=[{}] definition=[{}] context-owner=[{}] owner=[{}] owner-script=[{}]"),
+                InInventory, InInventory.Get<FFragment_Inventory_Params>().Get_Name(), InItem,
+                ck::IsValid(Definition) ? Definition->GetName() : FString{TEXT("none")},
+                ContextOwner, LifetimeOwner, ck::IsValid(OwnerScript) ? OwnerScript->GetClass()->GetName() : FString{TEXT("none")});
+
+            InItem.Add<FTag_InventoryItem_MissingReplicationDriverReported>();
+        }
     }
 }
 
