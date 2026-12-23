@@ -26,6 +26,37 @@ namespace ck
 {
     // On the entity while its driver holds unapplied entries or removals; FProcessor_ReplicatedFragments_Dispatch drains it
     CK_DEFINE_ECS_TAG(FTag_RepFragments_PendingApply);
+
+    // --------------------------------------------------------------------------------------------------------------------
+
+    constexpr auto RepFragments_DropReport_MaxLinesPerWindow = 5;
+    constexpr auto RepFragments_DropReport_WindowSeconds = 60.0;
+
+    struct FRepFragments_DropReport
+    {
+        int32 _NumDrops = 0;
+        int32 _NumLinesInWindow = 0;
+        double _WindowStartRealTimeSeconds = 0.0;
+    };
+
+    // Keyed by fragment type name. Lives in the registry's ctx, so the counts are per world.
+    struct FCtx_RepFragments_DropReports
+    {
+        TMap<FString, FRepFragments_DropReport> _ByFragment;
+    };
+
+    // Counts the drop; true when it is still within the window's line budget
+    CKECS_API auto
+    TryAdmit_RepFragmentDropLine(
+        FRepFragments_DropReport& InOutReport,
+        double InNowRealTimeSeconds) -> bool;
+
+    // Counts a drop of InFragmentName in InEntity's world; the running count when a line may be logged for it
+    CKECS_API auto
+    TryAdmit_RepFragmentDropLine(
+        FCk_Handle InEntity,
+        const FString& InFragmentName,
+        double InNowRealTimeSeconds) -> TOptional<int32>;
 }
 
 // --------------------------------------------------------------------------------------------------------------------

@@ -3,6 +3,49 @@
 #include "CkEcs/Net/EntityReplicationDriver/CkEntityReplicationDriver_Fragment.h"
 
 // --------------------------------------------------------------------------------------------------------------------
+
+namespace ck
+{
+    auto
+        TryAdmit_RepFragmentDropLine(
+            FRepFragments_DropReport& InOutReport,
+            double InNowRealTimeSeconds)
+        -> bool
+    {
+        const auto IsFirstDrop = InOutReport._NumDrops == 0;
+        ++InOutReport._NumDrops;
+
+        if (IsFirstDrop || InNowRealTimeSeconds - InOutReport._WindowStartRealTimeSeconds >= RepFragments_DropReport_WindowSeconds)
+        {
+            InOutReport._WindowStartRealTimeSeconds = InNowRealTimeSeconds;
+            InOutReport._NumLinesInWindow = 0;
+        }
+
+        if (InOutReport._NumLinesInWindow >= RepFragments_DropReport_MaxLinesPerWindow)
+        { return false; }
+
+        ++InOutReport._NumLinesInWindow;
+        return true;
+    }
+
+    auto
+        TryAdmit_RepFragmentDropLine(
+            FCk_Handle InEntity,
+            const FString& InFragmentName,
+            double InNowRealTimeSeconds)
+        -> TOptional<int32>
+    {
+        auto Registry = InEntity.Get_RegistryView();
+        auto& Report = Registry.SetContext<FCtx_RepFragments_DropReports>()._ByFragment.FindOrAdd(InFragmentName);
+
+        if (NOT TryAdmit_RepFragmentDropLine(Report, InNowRealTimeSeconds))
+        { return {}; }
+
+        return Report._NumDrops;
+    }
+}
+
+// --------------------------------------------------------------------------------------------------------------------
 // FCk_ReplicatedFragmentArray
 
 static auto

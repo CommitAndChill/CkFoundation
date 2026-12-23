@@ -2,6 +2,9 @@
 
 #include "CkCore/Ensure/CkEnsure.h"
 
+#include "CkEcs/CkEcsLog.h"
+#include "CkEcs/EntityScript/CkEntityScript.h"
+#include "CkEcs/EntityScript/CkEntityScript_Fragment.h"
 #include "CkEcs/Persistence/CkPersistenceHydration_Processor.h" // ck::PendingApplyTimeoutSeconds
 #include "CkEcs/Scheduler/CkProcessorRegistration.h"
 
@@ -100,6 +103,20 @@ namespace ck
                 const auto WaitingOn = Description.IsEmpty()
                     ? FString{TEXT("the feature it targets was never composed on this client")}
                     : ck::Format_UE(TEXT("waiting on {}"), Description);
+
+                const auto NumDrops = TryAdmit_RepFragmentDropLine(InHandle, TypeName, NowRealTimeSeconds);
+
+                if (NumDrops.IsSet())
+                {
+                    const auto* Script = ck::IsValid(InHandle, ck::IsValid_Policy_IncludePendingKill{}) && InHandle.Has<FFragment_EntityScript>()
+                        ? InHandle.Get<FFragment_EntityScript, ck::IsValid_Policy_IncludePendingKill>().Get_Script().Get()
+                        : nullptr;
+
+                    ck::ecs::Display(
+                        TEXT("[RepFragmentDrop] fragment=[{}] entity=[{}] script=[{}] waited=[{}]s count=[{}] reason=[{}]"),
+                        TypeName, InHandle, ck::IsValid(Script) ? Script->GetClass()->GetName() : FString{TEXT("none")},
+                        PendingForSeconds, *NumDrops, WaitingOn);
+                }
 
                 CK_TRIGGER_ENSURE(
                     TEXT("Replicated fragment [{}] on entity [{}] was never applied: Apply kept "
