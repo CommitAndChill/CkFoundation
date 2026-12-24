@@ -157,9 +157,10 @@ namespace ck::inventory_handlers
     };
 
     // Synchronous (non-deferred) transfer of InItem's FULL source stack, internal to the churn.
-    // Returns the units moved — 0 on invalid input / same-inventory / no room.
+    // Returns the units moved — 0 on invalid input / item not in InSource / same-inventory / no room.
     CKINVENTORY_API auto ExecuteTransferNow(
         FCk_Handle_Item& InItem,
+        FCk_Handle_Inventory& InSource,
         FCk_Handle_Inventory& InTarget,
         ECk_Inventory_AddPolicy InPolicy) -> int32;
 }

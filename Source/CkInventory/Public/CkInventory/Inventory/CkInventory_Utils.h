@@ -376,8 +376,9 @@ public:
 
     /** Bulk-moves every (filtered) item out of InRequest.SourceInventories into the best-fitting
      *  candidate (InRequest.TargetResolution), paced over multiple pump passes so deferred stack-count
-     *  writes fold between transfers. Standalone + self-owned: spawns a transient-owned op entity (a
-     *  plain FCk_Handle, discriminated by FFragment_Inventory_MassTransfer_InFlight) from
+     *  writes fold between transfers. An item that left the requested sources before its step is left
+     *  alone: it counts as neither moved nor failed. Standalone + self-owned: spawns a
+     *  transient-owned op entity (a plain FCk_Handle, discriminated by FFragment_Inventory_MassTransfer_InFlight) from
      *  InAnyHandle's world/registry and returns it — NOT scoped to any one inventory. InAnyHandle is any
      *  live handle, used only to resolve context + authority. InDelegate fires once on completion (or
      *  synchronously with Failed_NotEnqueued on a boundary reject). */

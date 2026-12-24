@@ -381,6 +381,7 @@ namespace ck
     public:
         static auto
         ExecuteQueuedStep(
+            FCk_Handle InOperation,
             FFragment_Inventory_MassTransfer_InFlight& InFlight,
             FCk_Handle_Item InItem,
             FCk_Handle_Inventory InSource,

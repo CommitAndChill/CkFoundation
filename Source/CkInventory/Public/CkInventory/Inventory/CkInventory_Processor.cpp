@@ -161,21 +161,38 @@ namespace ck
         if (InFlight._StepSubmitted)
         { return ck::EPacedStepResult::Continue; }
 
-        // Items can be destroyed mid-op by another system — skip the dead cursor entries.
+        const auto Get_IsStillInSources = [&](const FCk_Handle_Item& InItem) -> bool
+        {
+            if (ck::Is_NOT_Valid(InItem))
+            { return false; }
+
+            const auto Parent = UCk_Utils_Item_UE::Get_ParentInventory(InItem);
+            return ck::IsValid(Parent) && InFlight._Sources.Contains(Parent);
+        };
+
+        // Another system can destroy or take an item mid-op; one that left the sources is no longer ours to move.
         while (InFlight._Cursor < InFlight._Pending.Num()
-            && ck::Is_NOT_Valid(InFlight._Pending[InFlight._Cursor]))
-        { ++InFlight._Cursor; }
+            && NOT Get_IsStillInSources(InFlight._Pending[InFlight._Cursor]))
+        {
+            ++InFlight._ItemsNoLongerInSources;
+            ++InFlight._Cursor;
+        }
 
         if (InFlight._Cursor >= InFlight._Pending.Num())
         {
+            if (InFlight._ItemsNoLongerInSources > 0)
+            {
+                ck::inventory::Log(
+                    TEXT("MassTransfer [{}]: [{}] of [{}] item(s) were merged, destroyed or taken out of the [{}] requested source(s) (first [{}]) before their step; this operation left them alone"),
+                    InOperation, InFlight._ItemsNoLongerInSources, InFlight._Pending.Num(), InFlight._Sources.Num(), InFlight._Sources[0]);
+            }
+
             OutFinish = ComputeFinish(InFlight);
             return ck::EPacedStepResult::Done;
         }
 
         auto Item   = InFlight._Pending[InFlight._Cursor];
-        auto Source = TUtils_Item_ParentInventory::Has(Item)
-            ? TUtils_Item_ParentInventory::Get_StoredEntity(Item)
-            : FCk_Handle_Inventory{};
+        auto Source = UCk_Utils_Item_UE::Get_ParentInventory(Item);
 
         // Get_CanAcceptItem rejects the item's own current inventory, so a candidate that is also a
         // source never resolves as the target for an item it already holds.
@@ -191,8 +208,7 @@ namespace ck
         auto Submission = FInventoryOperation_Submission{};
         Submission.Ordinal = InFlight._SubmissionOrdinal;
         Submission.Source = Source;
-        if (ck::IsValid(Source))
-        { Submission.Participants.Add(Source); }
+        Submission.Participants.Add(Source);
         Submission.Participants.Add(Target);
         Submission.Operation = FInventoryOperation_MassTransferStep{InOperation, Item, Source, Target};
 
@@ -213,16 +229,27 @@ namespace ck
     auto
         FProcessor_Inventory_MassTransfer_Churn::
         ExecuteQueuedStep(
+            FCk_Handle InOperation,
             FFragment_Inventory_MassTransfer_InFlight& InFlight,
             FCk_Handle_Item InItem,
             FCk_Handle_Inventory InSource,
             FCk_Handle_Inventory InTarget) -> void
     {
         auto Item   = InItem;
+        auto Source = InSource;
         auto Target = InTarget;
 
+        // The item can leave the source while its step waits for admission. The cursor stays put, so
+        // DoOneStep decides again: skip it, or resubmit from the requested source that holds it now.
+        if (ck::Is_NOT_Valid(Item) || UCk_Utils_Item_UE::Get_ParentInventory(Item) != Source)
+        {
+            ck::inventory::Log(TEXT("MassTransfer [{}]: Item [{}] left source [{}] while its step was queued; re-evaluating it"),
+                InOperation, Item, Source);
+            return;
+        }
+
         const auto Units = inventory_handlers::ExecuteTransferNow(
-            Item, Target, InFlight._TargetResolution.Get_AddPolicy());
+            Item, Source, Target, InFlight._TargetResolution.Get_AddPolicy());
 
         if (Units > 0)
         {
@@ -230,8 +257,8 @@ namespace ck
             InFlight._AnyUnitMoved = true;
 
             const auto ItemLeftSource = ck::Is_NOT_Valid(Item)
-                || ck::Is_NOT_Valid(InSource)
-                || NOT UCk_Utils_Inventory_UE::Get_ContainsItem(InSource, Item);
+                || ck::Is_NOT_Valid(Source)
+                || NOT UCk_Utils_Inventory_UE::Get_ContainsItem(Source, Item);
             if (ItemLeftSource)
             { ++InFlight._ItemsFullyMoved; }
         }
@@ -256,7 +283,7 @@ namespace ck
         Out.Fully  = InFlight._ItemsFullyMoved;
         Out.Failed = InFlight._ItemsFailed;
 
-        if (InFlight._Pending.IsEmpty())
+        if (NOT InFlight._AnyUnitMoved && InFlight._ItemsFailed == 0)
         { Out.Result = ECk_Inventory_MassTransfer_Result::Failed_NothingToTransfer; }
         else if (NOT InFlight._AnyUnitMoved)
         { Out.Result = ECk_Inventory_MassTransfer_Result::Failed_NoCandidateAccepts; }

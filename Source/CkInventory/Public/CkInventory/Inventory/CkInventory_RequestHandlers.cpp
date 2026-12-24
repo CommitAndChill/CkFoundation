@@ -787,28 +787,22 @@ namespace ck::inventory_handlers
     // ---- ExecuteTransferNow: synchronous single-item dispatch over the 2x2 source/target shapes.
     auto ExecuteTransferNow(
         FCk_Handle_Item& InItem,
+        FCk_Handle_Inventory& InSource,
         FCk_Handle_Inventory& InTarget,
         ECk_Inventory_AddPolicy InPolicy) -> int32
     {
-        if (ck::Is_NOT_Valid(InItem) || ck::Is_NOT_Valid(InTarget))
-        { return 0; }
-
-        if (NOT TUtils_Item_ParentInventory::Has(InItem))
-        { return 0; }
-
-        auto Source = TUtils_Item_ParentInventory::Get_StoredEntity(InItem);
-        if (ck::Is_NOT_Valid(Source))
+        if (ck::Is_NOT_Valid(InItem) || ck::Is_NOT_Valid(InSource) || ck::Is_NOT_Valid(InTarget))
         { return 0; }
 
         auto NewItem = FCk_Handle_Item{};
         auto Count   = int32{0};
 
-        const auto SourceIsSpatial = UCk_Utils_Inventory_Spatial_UE::Has(Source);
+        const auto SourceIsSpatial = UCk_Utils_Inventory_Spatial_UE::Has(InSource);
         const auto TargetIsSpatial = UCk_Utils_Inventory_Spatial_UE::Has(InTarget);
 
         if (SourceIsSpatial && TargetIsSpatial)
         {
-            auto TypedSource = UCk_Utils_Inventory_Spatial_UE::CastChecked(Source);
+            auto TypedSource = UCk_Utils_Inventory_Spatial_UE::CastChecked(InSource);
             auto TypedTarget = UCk_Utils_Inventory_Spatial_UE::CastChecked(InTarget);
             DoTransfer<FCk_Handle_Inventory_Spatial, FCk_Handle_Inventory_Spatial, FCk_EmptyAddon>(
                 TypedSource, TypedTarget, InItem, ck::Inventory::AllAvailableCount, InPolicy,
@@ -816,7 +810,7 @@ namespace ck::inventory_handlers
         }
         else if (SourceIsSpatial)
         {
-            auto TypedSource = UCk_Utils_Inventory_Spatial_UE::CastChecked(Source);
+            auto TypedSource = UCk_Utils_Inventory_Spatial_UE::CastChecked(InSource);
             auto TypedTarget = UCk_Utils_Inventory_DataOnly_UE::CastChecked(InTarget);
             DoTransfer<FCk_Handle_Inventory_Spatial, FCk_Handle_Inventory_DataOnly, FCk_EmptyAddon>(
                 TypedSource, TypedTarget, InItem, ck::Inventory::AllAvailableCount, InPolicy,
@@ -824,7 +818,7 @@ namespace ck::inventory_handlers
         }
         else if (TargetIsSpatial)
         {
-            auto TypedSource = UCk_Utils_Inventory_DataOnly_UE::CastChecked(Source);
+            auto TypedSource = UCk_Utils_Inventory_DataOnly_UE::CastChecked(InSource);
             auto TypedTarget = UCk_Utils_Inventory_Spatial_UE::CastChecked(InTarget);
             DoTransfer<FCk_Handle_Inventory_DataOnly, FCk_Handle_Inventory_Spatial, FCk_EmptyAddon>(
                 TypedSource, TypedTarget, InItem, ck::Inventory::AllAvailableCount, InPolicy,
@@ -832,7 +826,7 @@ namespace ck::inventory_handlers
         }
         else
         {
-            auto TypedSource = UCk_Utils_Inventory_DataOnly_UE::CastChecked(Source);
+            auto TypedSource = UCk_Utils_Inventory_DataOnly_UE::CastChecked(InSource);
             auto TypedTarget = UCk_Utils_Inventory_DataOnly_UE::CastChecked(InTarget);
             DoTransfer<FCk_Handle_Inventory_DataOnly, FCk_Handle_Inventory_DataOnly, FCk_EmptyAddon>(
                 TypedSource, TypedTarget, InItem, ck::Inventory::AllAvailableCount, InPolicy,
