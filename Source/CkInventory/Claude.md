@@ -59,6 +59,13 @@ Cross-inventory placement logic that is NOT a request on a single inventory:
   transfer **synchronously** through `inventory_handlers::ExecuteTransferNow` (the same `DoTransfer`
   body the deferred `Request_TransferItem_*` path uses). One operation per participating inventory per pump lets
   deferred stack-count writes fold before the next capacity read — coherent reads, no over-commit.
+  **An item moves only while it is in a requested source.** Items are gathered once, at kickoff, and
+  another operation can take one before its step is submitted, or while that step waits in the
+  coordinator. `DoOneStep` skips an item whose parent is not a requested source; `ExecuteQueuedStep`
+  leaves the cursor in place when the item left the submitted source, so `DoOneStep` decides again
+  (an item that moved to another requested source is resubmitted from there). A skipped item counts
+  as neither moved nor failed, and the op logs the number at finish. An op that moved nothing and
+  failed nothing reports `Failed_NothingToTransfer`.
   `OnComplete` fires once with the result +
   `(UnitsMoved, ItemsFullyMoved, ItemsFailed)`. There is **no public cancel** — a teardown net
   (`FProcessor_Inventory_MassTransfer_CancelOnEndPlay`) fires `Failed_OperationCancelled` if the op
