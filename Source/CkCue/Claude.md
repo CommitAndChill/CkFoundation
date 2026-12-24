@@ -34,6 +34,13 @@ On a client, a cue that arrives before its owner's replica is built waits for it
 (`FFragment_Cue_PendingOwnerConstruction`, `CkCue_Processor.h`) and runs after a later cue aimed at an owner that is
 already built.
 
+**Cues sent before a relay exists** wait in one queue per executor (`_PendingCues`), whichever request function sent
+them, and are replayed in that order once a channel registers. While the queue is not empty every later cue joins it,
+relay or not, so none overtakes. On a client `Request_ExecuteCue_AsOwningPlayer` uses the queue too, so it is covered by
+the 10 s "no channel" ensure. An owned cue whose owner died while it waited is dropped with a log line. After the replay
+a client's cues wait in the relay group's own queue until its PlayerState's channel is up (`CkActorRelay/Claude.md`,
+"Waiting acquires"). Row: `Ck.Cue.Net.ClientCueOrderBeforeRelay`.
+
 ---
 
 ## Transport
