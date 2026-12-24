@@ -101,15 +101,19 @@ public:
     CK_PURE_VIRTUAL(UCk_CueExecutor_Subsystem_Base_UE::Get_DedicatedServerPolicy, return ECk_Cue_DedicatedServerPolicy::CosmeticOnly);
 
 private:
-    auto DoProcessPendingCues() -> void;
-    auto DoCheckPendingCueTimeout(float InDeltaTime) -> bool;
-    auto DoAcquireCueRelay_ForClient_Async(TFunction<void(ACk_CueRelay_UE*)> InCallback) -> void;
+    enum class EPendingCueKind : uint8
+    {
+        Owned,
+        Ownerless,
+        // Sent by Request_ExecuteCue_AsOwningPlayer: always reliable and host-only, so the two policies are unused.
+        OwningPlayer
+    };
 
-private:
     struct FCk_PendingCueRequest
     {
         CK_GENERATED_BODY(FCk_PendingCueRequest);
 
+        EPendingCueKind Kind;
         FCk_Handle OwnerEntity;
         FGameplayTag CueName;
         FInstancedStruct SpawnParams;
@@ -118,8 +122,16 @@ private:
         double TimeRequested = FPlatformTime::Seconds();
 
     public:
-        CK_DEFINE_CONSTRUCTOR(FCk_PendingCueRequest, OwnerEntity, CueName, SpawnParams, Reliability, MulticastPolicy);
+        CK_DEFINE_CONSTRUCTOR(FCk_PendingCueRequest, Kind, OwnerEntity, CueName, SpawnParams, Reliability, MulticastPolicy);
     };
+
+private:
+    // True while cues must wait in _PendingCues: no relay yet, or earlier cues are still in it.
+    auto DoGet_MustCacheCue() const -> bool;
+    auto DoCacheCue(FCk_PendingCueRequest InRequest) -> void;
+    auto DoProcessPendingCues() -> void;
+    auto DoCheckPendingCueTimeout(float InDeltaTime) -> bool;
+    auto DoAcquireCueRelay_ForClient_Async(TFunction<void(ACk_CueRelay_UE*)> InCallback) -> void;
 
 private:
     TArray<FCk_PendingCueRequest> _PendingCues;

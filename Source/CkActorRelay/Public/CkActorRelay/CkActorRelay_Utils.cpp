@@ -28,61 +28,9 @@ auto
         TEXT("Promise_OnAcquired called on an invalid pending handle (no group subsystem)"))
     { return; }
 
-    if (InPending._Resolved)
-    {
-        ck::actorrelay::Warning(TEXT("Promise_OnAcquired called on an already-resolved pending handle for group [{}]"),
-            GroupSubsystem->Get_GroupTag());
-        return;
-    }
-
-    if (auto Result = GroupSubsystem->DoTryResolve(InPending);
-        ck::IsValid(Result))
-    {
-        InPending._Resolved = true;
-        InDelegate.ExecuteIfBound(Result);
-        return;
-    }
-
-    const auto Kind   = InPending._Kind;
-    auto WeakSubsystem = TWeakObjectPtr(GroupSubsystem);
-    auto WeakPlayer    = InPending._PlayerState;
-    auto SubHandlePtr  = MakeShared<FDelegateHandle>();
-
-    *SubHandlePtr = GroupSubsystem->_OnChannelReadyChanged.AddLambda(
-        [InDelegate, WeakSubsystem, WeakPlayer, Kind, SubHandlePtr]()
-        {
-            auto Subsystem = WeakSubsystem.Get();
-            if (ck::Is_NOT_Valid(Subsystem))
-            { return; }
-
-            if (NOT InDelegate.IsBound())
-            {
-                Subsystem->_OnChannelReadyChanged.Remove(*SubHandlePtr);
-                return;
-            }
-
-            if (Kind == ECk_ActorRelay_AcquireKind::ForPlayer && ck::Is_NOT_Valid(WeakPlayer))
-            {
-                ck::actorrelay::Log(TEXT("Dropping a pending channel acquire in group [{}]: the PlayerState it was "
-                    "requested for is gone"), Subsystem->Get_GroupTag());
-                Subsystem->_OnChannelReadyChanged.Remove(*SubHandlePtr);
-                return;
-            }
-
-            auto Snapshot = FCk_Handle_PendingActorRelay{};
-            Snapshot._GroupSubsystem = WeakSubsystem;
-            Snapshot._Kind = Kind;
-            Snapshot._PlayerState = WeakPlayer;
-
-            if (auto Result = Subsystem->DoTryResolve(Snapshot);
-                ck::IsValid(Result))
-            {
-                InDelegate.ExecuteIfBound(Result);
-                Subsystem->_OnChannelReadyChanged.Remove(*SubHandlePtr);
-            }
-        });
-
-    InPending._SubscriptionHandle = *SubHandlePtr;
+    GroupSubsystem->DoPromise_OnAcquired(InPending,
+        [InDelegate](FCk_ActorRelay_ChannelResult InResult) { InDelegate.ExecuteIfBound(InResult); },
+        [InDelegate]() { return InDelegate.IsBound(); });
 }
 
 auto
@@ -101,55 +49,7 @@ auto
         TEXT("Promise_OnAcquired called on an invalid pending handle (no group subsystem)"))
     { return; }
 
-    if (InPending._Resolved)
-    {
-        ck::actorrelay::Warning(TEXT("Promise_OnAcquired called on an already-resolved pending handle for group [{}]"),
-            GroupSubsystem->Get_GroupTag());
-        return;
-    }
-
-    if (auto Result = GroupSubsystem->DoTryResolve(InPending);
-        ck::IsValid(Result))
-    {
-        InPending._Resolved = true;
-        InCallback(Result);
-        return;
-    }
-
-    const auto Kind   = InPending._Kind;
-    auto WeakSubsystem = TWeakObjectPtr(GroupSubsystem);
-    auto WeakPlayer    = InPending._PlayerState;
-    auto SubHandlePtr  = MakeShared<FDelegateHandle>();
-
-    *SubHandlePtr = GroupSubsystem->_OnChannelReadyChanged.AddLambda(
-        [Callback = MoveTemp(InCallback), WeakSubsystem, WeakPlayer, Kind, SubHandlePtr]()
-        {
-            auto Subsystem = WeakSubsystem.Get();
-            if (ck::Is_NOT_Valid(Subsystem))
-            { return; }
-
-            if (Kind == ECk_ActorRelay_AcquireKind::ForPlayer && ck::Is_NOT_Valid(WeakPlayer))
-            {
-                ck::actorrelay::Log(TEXT("Dropping a pending channel acquire in group [{}]: the PlayerState it was "
-                    "requested for is gone"), Subsystem->Get_GroupTag());
-                Subsystem->_OnChannelReadyChanged.Remove(*SubHandlePtr);
-                return;
-            }
-
-            auto Snapshot = FCk_Handle_PendingActorRelay{};
-            Snapshot._GroupSubsystem = WeakSubsystem;
-            Snapshot._Kind = Kind;
-            Snapshot._PlayerState = WeakPlayer;
-
-            if (auto Result = Subsystem->DoTryResolve(Snapshot);
-                ck::IsValid(Result))
-            {
-                Callback(Result);
-                Subsystem->_OnChannelReadyChanged.Remove(*SubHandlePtr);
-            }
-        });
-
-    InPending._SubscriptionHandle = *SubHandlePtr;
+    GroupSubsystem->DoPromise_OnAcquired(InPending, MoveTemp(InCallback), {});
 }
 
 auto

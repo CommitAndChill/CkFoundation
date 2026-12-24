@@ -9,8 +9,6 @@
 
 #include "CkActorRelay_GroupSubsystem.generated.h"
 
-DECLARE_MULTICAST_DELEGATE(FCk_Delegate_ActorRelay_ChannelReadyChanged_MC);
-
 // --------------------------------------------------------------------------------------------------------------------
 
 UCLASS(Abstract)
@@ -94,6 +92,9 @@ public:
 public:
     auto DoBroadcastChannelReadyChanged() -> void;
 
+    // Acquires made through Promise_OnAcquired that are still waiting for a channel.
+    auto Get_PendingAcquireCount() const -> int32;
+
     // Synchronous one-shot: resolves a channel right now or returns invalid; the caller retries.
     // For callers that already drive their own retry loop — see CLAUDE.md "Channel pools".
     auto Try_ResolvePending(FCk_Handle_PendingActorRelay& InPending) -> FCk_ActorRelay_ChannelResult;
@@ -114,7 +115,31 @@ public:
     // --------------------------------------------------------------------------------------------------------------------
 
 private:
+    struct FPendingAcquire
+    {
+        ECk_ActorRelay_AcquireKind Kind = ECk_ActorRelay_AcquireKind::Server;
+        TWeakObjectPtr<APlayerState> PlayerState;
+        TFunction<void(FCk_ActorRelay_ChannelResult)> Callback;
+        // Unset for a callback that cannot go away.
+        TFunction<bool()> IsListenerAlive;
+    };
+
+private:
     auto DoTryResolve(FCk_Handle_PendingActorRelay& InPending) -> FCk_ActorRelay_ChannelResult;
+
+    // Runs the callback now if a channel resolves, otherwise queues it. Acquires resolve in the order they were made,
+    // per kind and player. See CLAUDE.md "Channel pools".
+    auto DoPromise_OnAcquired(
+        FCk_Handle_PendingActorRelay& InPending,
+        TFunction<void(FCk_ActorRelay_ChannelResult)> InCallback,
+        TFunction<bool()> InIsListenerAlive) -> void;
+
+    auto DoResolve_PendingAcquires() -> void;
+
+    auto DoGet_HasEarlierPendingAcquire(
+        ECk_ActorRelay_AcquireKind InKind,
+        const TWeakObjectPtr<APlayerState>& InPlayerState,
+        int32 InBeforeIndex) const -> bool;
 
     // Returns false when the channel cannot be filed yet (PlayerOwned group whose Owner
     // PlayerState has not resolved on this machine) — callers must retry.
@@ -184,8 +209,12 @@ private:
     FDelegateHandle _PostLoginEventDelegateHandle;
     FDelegateHandle _LogoutEventDelegateHandle;
 
-public:
-    FCk_Delegate_ActorRelay_ChannelReadyChanged_MC _OnChannelReadyChanged;
+private:
+    TArray<FPendingAcquire> _PendingAcquires;
+    // While resolving: the entry under way. Everything before it could not resolve in this pass.
+    int32 _ResolveCursor = 0;
+    bool _IsResolvingPendingAcquires = false;
+    bool _NeedsAnotherResolvePass = false;
 };
 
 // --------------------------------------------------------------------------------------------------------------------
