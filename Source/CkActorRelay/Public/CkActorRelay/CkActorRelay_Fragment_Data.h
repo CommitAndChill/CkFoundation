@@ -123,12 +123,6 @@ private:
     UPROPERTY(Transient, BlueprintReadOnly, meta = (AllowPrivateAccess = true))
     bool _Resolved = false;
 
-    // Tracks the pending subscription on the subsystem's _OnChannelReadyChanged.
-    // Kept for diagnostics / future cancellation; the lambda itself owns its
-    // unbind via a shared FDelegateHandle, so this field can be dropped on the
-    // floor without leaking.
-    FDelegateHandle _SubscriptionHandle;
-
 public:
     CK_PROPERTY_GET(_GroupSubsystem);
     CK_PROPERTY_GET(_PlayerState);

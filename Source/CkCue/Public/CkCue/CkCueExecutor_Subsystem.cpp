@@ -60,6 +60,12 @@ auto
         _PendingCueTimeoutTickerHandle.Reset();
     }
 
+    if (NOT _PendingCues.IsEmpty())
+    {
+        ck::cue::Log(TEXT("Dropping [{}] cached cues in group [{}]: the world is going away"), _PendingCues.Num(), Get_GroupTag());
+        _PendingCues.Reset();
+    }
+
     Super::Deinitialize();
 }
 
@@ -162,6 +168,13 @@ auto
 
     if (GetWorld()->IsNetMode(NM_Client))
     {
+        if (DoGet_MustCacheCue())
+        {
+            DoCacheCue(FCk_PendingCueRequest{EPendingCueKind::OwningPlayer, FCk_Handle{}, InCueName, InSpawnParams,
+                ECk_Cue_ReliabilityPolicy::Reliable, ECk_Cue_MulticastPolicy::ServerOnly});
+            return;
+        }
+
         DoAcquireCueRelay_ForClient_Async(
             [CueName = InCueName, SpawnParams = MoveTemp(InSpawnParams)](ACk_CueRelay_UE* InRelay)
             { InRelay->Server_RequestExecuteCue_AsOwningPlayer(CueName, SpawnParams); });
@@ -191,20 +204,9 @@ auto
         return ck_cue_subsystem_base::DoExecuteLocal(this, InvalidHandle, InCueName, InSpawnParams);
     }
 
-    if (Get_ChannelCount_Active() == 0)
+    if (DoGet_MustCacheCue())
     {
-        ck::cue::Warning(TEXT("No CueRelay actors available yet. Caching transient cue [{}] for later execution"), InCueName);
-
-        FCk_Handle InvalidHandle{};
-        _PendingCues.Emplace(InvalidHandle, InCueName, InSpawnParams, InReliability, InMulticastPolicy);
-
-        if (NOT _PendingCueTimeoutTickerHandle.IsValid())
-        {
-            _PendingCueTimeoutTickerHandle = FTSTicker::GetCoreTicker().AddTicker(
-                FTickerDelegate::CreateUObject(this, &UCk_CueExecutor_Subsystem_Base_UE::DoCheckPendingCueTimeout)
-            );
-        }
-
+        DoCacheCue(FCk_PendingCueRequest{EPendingCueKind::Ownerless, FCk_Handle{}, InCueName, InSpawnParams, InReliability, InMulticastPolicy});
         return {};
     }
 
@@ -250,19 +252,9 @@ auto
         return {};
     }
 
-    if (Get_ChannelCount_Active() == 0)
+    if (DoGet_MustCacheCue())
     {
-        ck::cue::Warning(TEXT("No CueRelay actors available yet. Caching cue [{}] for later execution"), InCueName);
-
-        _PendingCues.Emplace(InOwnerEntity, InCueName, InSpawnParams, InReliability, InMulticastPolicy);
-
-        if (NOT _PendingCueTimeoutTickerHandle.IsValid())
-        {
-            _PendingCueTimeoutTickerHandle = FTSTicker::GetCoreTicker().AddTicker(
-                FTickerDelegate::CreateUObject(this, &UCk_CueExecutor_Subsystem_Base_UE::DoCheckPendingCueTimeout)
-            );
-        }
-
+        DoCacheCue(FCk_PendingCueRequest{EPendingCueKind::Owned, InOwnerEntity, InCueName, InSpawnParams, InReliability, InMulticastPolicy});
         return {};
     }
 
@@ -397,6 +389,37 @@ auto
 
 auto
     UCk_CueExecutor_Subsystem_Base_UE::
+    DoGet_MustCacheCue() const
+    -> bool
+{
+    return Get_ChannelCount_Active() == 0 || NOT _PendingCues.IsEmpty();
+}
+
+auto
+    UCk_CueExecutor_Subsystem_Base_UE::
+    DoCacheCue(
+        FCk_PendingCueRequest InRequest)
+    -> void
+{
+    if (Get_ChannelCount_Active() > 0)
+    { ck::cue::Verbose(TEXT("Caching cue [{}] behind the cues already waiting"), InRequest.CueName); }
+    else if (InRequest.Kind == EPendingCueKind::OwningPlayer)
+    { ck::cue::Log(TEXT("No CueRelay actors available yet. Caching player cue [{}] for later execution"), InRequest.CueName); }
+    else
+    { ck::cue::Warning(TEXT("No CueRelay actors available yet. Caching cue [{}] for later execution"), InRequest.CueName); }
+
+    _PendingCues.Emplace(MoveTemp(InRequest));
+
+    if (NOT _PendingCueTimeoutTickerHandle.IsValid())
+    {
+        _PendingCueTimeoutTickerHandle = FTSTicker::GetCoreTicker().AddTicker(
+            FTickerDelegate::CreateUObject(this, &UCk_CueExecutor_Subsystem_Base_UE::DoCheckPendingCueTimeout)
+        );
+    }
+}
+
+auto
+    UCk_CueExecutor_Subsystem_Base_UE::
     DoProcessPendingCues()
     -> void
 {
@@ -421,24 +444,40 @@ auto
     {
         ck::cue::Verbose(TEXT("Executing cached cue [{}]"), PendingCue.CueName);
 
-        if (ck::Is_NOT_Valid(PendingCue.OwnerEntity))
+        switch (PendingCue.Kind)
         {
-            Request_ExecuteCue_Transient(
-                PendingCue.CueName,
-                PendingCue.SpawnParams,
-                PendingCue.Reliability,
-                PendingCue.MulticastPolicy
-            );
-        }
-        else
-        {
-            Request_ExecuteCue(
-                PendingCue.OwnerEntity,
-                PendingCue.CueName,
-                PendingCue.SpawnParams,
-                PendingCue.Reliability,
-                PendingCue.MulticastPolicy
-            );
+            case EPendingCueKind::Owned:
+            {
+                if (ck::Is_NOT_Valid(PendingCue.OwnerEntity))
+                {
+                    ck::cue::Log(TEXT("Dropping cached cue [{}]: its owner was destroyed while it waited"), PendingCue.CueName);
+                    break;
+                }
+
+                Request_ExecuteCue(
+                    PendingCue.OwnerEntity,
+                    PendingCue.CueName,
+                    PendingCue.SpawnParams,
+                    PendingCue.Reliability,
+                    PendingCue.MulticastPolicy
+                );
+                break;
+            }
+            case EPendingCueKind::Ownerless:
+            {
+                Request_ExecuteCue_Transient(
+                    PendingCue.CueName,
+                    PendingCue.SpawnParams,
+                    PendingCue.Reliability,
+                    PendingCue.MulticastPolicy
+                );
+                break;
+            }
+            case EPendingCueKind::OwningPlayer:
+            {
+                Request_ExecuteCue_AsOwningPlayer(PendingCue.CueName, PendingCue.SpawnParams);
+                break;
+            }
         }
     }
 }
