@@ -94,7 +94,7 @@ namespace ck_inventory_operation_coordinator
                 if (ParticipantsAreValid)
                 {
                     ck::FProcessor_Inventory_MassTransfer_Churn::ExecuteQueuedStep(
-                        InFlight, InOperation.Item, InOperation.Source, InOperation.Target);
+                        Operation, InFlight, InOperation.Item, InOperation.Source, InOperation.Target);
                 }
 
                 Operation.AddOrGet<ck::FFragment_Inventory_MassTransfer_InFlight>();

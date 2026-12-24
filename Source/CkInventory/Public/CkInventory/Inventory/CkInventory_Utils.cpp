@@ -575,6 +575,7 @@ auto
 
     // The Add marks the churn's MarkedDirtyBy fragment dirty -> pump-eligible.
     auto& InFlight = Op.AddOrGet<ck::FFragment_Inventory_MassTransfer_InFlight>();
+    InFlight._Sources          = MoveTemp(SeenSources);
     InFlight._Pending          = MoveTemp(Pending);
     InFlight._TargetResolution = InRequest.Get_TargetResolution();
     InFlight._StepsPerPass     = FMath::Max(1, InRequest.Get_StepsPerPass());

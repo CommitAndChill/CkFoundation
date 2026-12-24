@@ -191,8 +191,8 @@ namespace ck
         friend class ::UCk_Utils_Inventory_UE;
 
     private:
-        // Never resized after kickoff — _Cursor advances instead, so IsEmpty() at finish means
-        // nothing was gathered.
+        TArray<FCk_Handle_Inventory> _Sources;
+        // Never resized after kickoff — _Cursor advances instead.
         TArray<FCk_Handle_Item>      _Pending;
         int32                        _Cursor = 0;
         FCk_BestTransferTargetParams _TargetResolution;
@@ -203,6 +203,7 @@ namespace ck
         int32 _UnitsMoved      = 0;
         int32 _ItemsFullyMoved = 0;
         int32 _ItemsFailed     = 0;
+        int32 _ItemsNoLongerInSources = 0;
         // Distinguishes Failed_NoCandidateAccepts (nothing placed) from Success_Partial.
         bool  _AnyUnitMoved    = false;
         bool  _StepSubmitted   = false;
