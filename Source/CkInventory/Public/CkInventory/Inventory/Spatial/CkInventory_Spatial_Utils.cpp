@@ -22,6 +22,8 @@
 #include "CkGrid/2dGridSystem/Cell/Ck2dGridCell_Fragment.h"
 #include "CkGrid/CkGrid_Utils.h"
 
+#include <algorithm>
+
 // --------------------------------------------------------------------------------------------------------------------
 
 DECLARE_CYCLE_STAT(TEXT("Inventory::FirstAvailablePlacement"), STAT_Inventory_FirstAvailablePlacement, STATGROUP_CkInventory);
@@ -402,6 +404,30 @@ auto
 
 // --------------------------------------------------------------------------------------------------------------------
 
+namespace ck_inventory
+{
+    auto
+    CanPlaceShapeAt(
+        const FCk_Handle_2dGridSystem& InGrid,
+        const TArray<FIntPoint>& InShape,
+        const FIntPoint& InCoordinate)
+        -> bool
+    {
+        SCOPE_CYCLE_COUNTER(STAT_Inventory_CanPlaceItemAt);
+
+        if (NOT UCk_Utils_2dGridSystem_UE::Get_CanFitShapeAt(InGrid, InShape, InCoordinate))
+        { return false; }
+
+        return ck::algo::NoneOf(InShape, [&](const FIntPoint& CellOffset)
+        {
+            INC_DWORD_STAT(STAT_Inventory_CellsTested);
+
+            const auto& Cell = UCk_Utils_2dGridSystem_UE::Get_CellAt(InGrid, InCoordinate + CellOffset);
+            return ck::IsValid(ck::TUtils_InventorySlot_ItemRef::Get_StoredEntity(Cell));
+        });
+    }
+}
+
 auto
     UCk_Utils_Inventory_Spatial_UE::
     DoCanPlaceItemAt(
@@ -411,29 +437,11 @@ auto
         ECk_CardinalRotation InRotation)
     -> bool
 {
-    SCOPE_CYCLE_COUNTER(STAT_Inventory_CanPlaceItemAt);
-
     if (NOT UCk_Utils_Inventory_UE::Get_IsSpatial(InInventory))
     { return false; }
 
-    const auto& GridHandle = Get_Grid(InInventory);
-    const auto RotatedCells = Get_ItemActiveCells_Rotated(InItem, InRotation);
-
-    // ---- Check bounds and disabled via grid-level utility ----
-
-    if (NOT UCk_Utils_2dGridSystem_UE::Get_CanFitShapeAt(GridHandle, RotatedCells, InCoordinate))
-    { return false; }
-
-    // ---- Check occupancy (inventory layer) ----
-
-    return ck::algo::NoneOf(RotatedCells, [&](const FIntPoint& CellOffset)
-    {
-        INC_DWORD_STAT(STAT_Inventory_CellsTested);
-
-        const auto& Coord = InCoordinate + CellOffset;
-        const auto& CellHandle = UCk_Utils_2dGridSystem_UE::Get_CellAt(GridHandle, Coord);
-        return ck::IsValid(ck::TUtils_InventorySlot_ItemRef::Get_StoredEntity(CellHandle));
-    });
+    const auto Grid = Get_Grid(InInventory);
+    return ck_inventory::CanPlaceShapeAt(Grid, Get_ItemActiveCells_Rotated(InItem, InRotation), InCoordinate);
 }
 
 // --------------------------------------------------------------------------------------------------------------------
@@ -482,14 +490,28 @@ auto
 
     const auto& GridHandle = Get_Grid(InInventory);
     const auto& GridDimensions = UCk_Utils_2dGridSystem_UE::Get_Dimensions(GridHandle);
+    if (GridDimensions.X <= 0 || GridDimensions.Y <= 0)
+    { return FCk_SpatialPlacementResult::Failed(); }
 
+    // This query is read-only. Reuse the footprint within the search, never across inventory mutations.
+    const auto BaseCells = ck_inventory::Get_ItemActiveCells(InItem);
     for (const auto Rotation : ck_inventory::AllRotations)
     {
+        const auto Rotated = UCk_Utils_Grid2D_UE::Get_RotatedShape(BaseCells, Rotation);
+        // A repeated quarter or half turn proves every remaining orientation has already failed.
+        // Bound the quadratic comparison for large, irregular footprints.
+        constexpr auto MaxCellsForSymmetryCheck = 16;
+        if ((Rotation == ECk_CardinalRotation::Quarter || Rotation == ECk_CardinalRotation::Half) &&
+            NOT BaseCells.IsEmpty() && BaseCells.Num() <= MaxCellsForSymmetryCheck &&
+            std::is_permutation(BaseCells.GetData(), BaseCells.GetData() + BaseCells.Num(),
+                Rotated.GetData(), Rotated.GetData() + Rotated.Num()))
+        { break; }
+
         for (auto Y = 0; Y < GridDimensions.Y; ++Y)
         {
             for (auto X = 0; X < GridDimensions.X; ++X)
             {
-                if (DoCanPlaceItemAt(InInventory, InItem, FIntPoint{X, Y}, Rotation))
+                if (ck_inventory::CanPlaceShapeAt(GridHandle, Rotated, FIntPoint{X, Y}))
                 { return FCk_SpatialPlacementResult::Success(FIntPoint{X, Y}, Rotation); }
             }
         }
