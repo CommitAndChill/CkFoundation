@@ -992,12 +992,14 @@ auto
     Has() const
     -> bool
 {
-    CK_ENSURE_IF_NOT(IsRegistryValid(),
+    // Resolve once, as in IsValid. Presence checks deliberately include pending destruction.
+    const auto* Registry = ck::registry_table::TryResolve(_RegistryHandle);
+    CK_ENSURE_IF_NOT(Registry != nullptr,
         TEXT("Unable to perform Has query with Fragment [{}]. Handle [{}] does NOT have a valid Registry."),
         ck::Get_RuntimeTypeToString<T_Fragment>(), *this)
     { return {}; }
 
-    return Get_RegistryView().Has<T_Fragment>(_Entity);
+    return Registry->any_of<T_Fragment>(_Entity.Get_ID());
 }
 
 template <typename ... T_Fragment>
@@ -1006,11 +1008,12 @@ auto
     Has_Any() const
     -> bool
 {
-    CK_ENSURE_IF_NOT(IsRegistryValid(),
+    const auto* Registry = ck::registry_table::TryResolve(_RegistryHandle);
+    CK_ENSURE_IF_NOT(Registry != nullptr,
         TEXT("Unable to perform Has_Any query. Handle [{}] does NOT have a valid Registry."), *this)
     { return {}; }
 
-    return Get_RegistryView().Has_Any<T_Fragment...>(_Entity);
+    return Registry->any_of<T_Fragment...>(_Entity.Get_ID());
 }
 
 template <typename ... T_Fragment>
@@ -1019,11 +1022,12 @@ auto
     Has_All() const
     -> bool
 {
-    CK_ENSURE_IF_NOT(IsRegistryValid(),
+    const auto* Registry = ck::registry_table::TryResolve(_RegistryHandle);
+    CK_ENSURE_IF_NOT(Registry != nullptr,
         TEXT("Unable to perform Has_All query. Handle [{}] does NOT have a valid Registry."), *this)
     { return {}; }
 
-    return Get_RegistryView().Has_All<T_Fragment...>(_Entity);
+    return Registry->all_of<T_Fragment...>(_Entity.Get_ID());
 }
 
 template <typename T_Fragment>

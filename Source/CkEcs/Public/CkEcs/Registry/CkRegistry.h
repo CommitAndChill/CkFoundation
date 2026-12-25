@@ -96,6 +96,9 @@ public:
 
     friend struct FCk_Handle;
     friend struct FCk_Handle_ReadOnly;
+#if WITH_DEV_AUTOMATION_TESTS
+    friend class FCkTest_Handle_FragmentAccess;
+#endif
 
     template <typename, typename, typename...>
     friend class ck::TParallelProcessor;
@@ -950,19 +953,37 @@ auto
 {
     static T_Fragment Invalid_Fragment;
 
-    CK_ENSURE_IF_NOT(Has<T_Fragment>(InEntity),
-         TEXT("Unable to Get Fragment. Fragment [{}] does NOT exist in Entity [{}]."),
-         ck::TypeToString<T_Fragment>, InEntity)
+#if !CK_DISABLE_ENSURE_CHECKS
+    // Resolve after constructing the fallback, which can re-enter the ECS. A failed resolve
+    // already reports the bad registry. Do not probe its pools or report a missing fragment.
+    auto* Registry = Resolve();
+    if (Registry == nullptr)
     { return Invalid_Fragment; }
+#endif
 
     if constexpr (std::is_empty_v<T_Fragment>)
     {
+        CK_ENSURE_IF_NOT(Registry->any_of<T_Fragment>(InEntity.Get_ID()),
+            TEXT("Unable to Get Fragment. Fragment [{}] does NOT exist in Entity [{}]."),
+            ck::TypeToString<T_Fragment>, InEntity)
+        { return Invalid_Fragment; }
+
         static T_Fragment Empty_Tag;
         return Empty_Tag;
     }
     else
     {
+#if CK_DISABLE_ENSURE_CHECKS
         return Resolve()->get<T_Fragment>(InEntity.Get_ID());
+#else
+        auto* Fragment = Registry->try_get<T_Fragment>(InEntity.Get_ID());
+        CK_ENSURE_IF_NOT(Fragment != nullptr,
+            TEXT("Unable to Get Fragment. Fragment [{}] does NOT exist in Entity [{}]."),
+            ck::TypeToString<T_Fragment>, InEntity)
+        { return Invalid_Fragment; }
+
+        return *Fragment;
+#endif
     }
 }
 
@@ -975,19 +996,37 @@ auto
 {
     static T_Fragment Invalid_Fragment;
 
-    CK_ENSURE_IF_NOT(Has<T_Fragment>(InEntity),
-        TEXT("Unable to Get Fragment. Fragment [{}] does NOT exist in Entity [{}]."),
-        ck::TypeToString<T_Fragment>, InEntity)
+#if !CK_DISABLE_ENSURE_CHECKS
+    // Resolve after constructing the fallback, which can re-enter the ECS. A failed resolve
+    // already reports the bad registry. Do not probe its pools or report a missing fragment.
+    const auto* Registry = Resolve();
+    if (Registry == nullptr)
     { return Invalid_Fragment; }
+#endif
 
     if constexpr (std::is_empty_v<T_Fragment>)
     {
+        CK_ENSURE_IF_NOT(Registry->any_of<T_Fragment>(InEntity.Get_ID()),
+            TEXT("Unable to Get Fragment. Fragment [{}] does NOT exist in Entity [{}]."),
+            ck::TypeToString<T_Fragment>, InEntity)
+        { return Invalid_Fragment; }
+
         static T_Fragment Empty_Tag;
         return Empty_Tag;
     }
     else
     {
+#if CK_DISABLE_ENSURE_CHECKS
         return Resolve()->get<T_Fragment>(InEntity.Get_ID());
+#else
+        const auto* Fragment = Registry->try_get<T_Fragment>(InEntity.Get_ID());
+        CK_ENSURE_IF_NOT(Fragment != nullptr,
+            TEXT("Unable to Get Fragment. Fragment [{}] does NOT exist in Entity [{}]."),
+            ck::TypeToString<T_Fragment>, InEntity)
+        { return Invalid_Fragment; }
+
+        return *Fragment;
+#endif
     }
 }
 

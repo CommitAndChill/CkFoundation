@@ -207,9 +207,17 @@ auto
         ck::IsValid_Policy_Default) const
     -> bool
 {
-    return IsValid(ck::IsValid_Policy_IncludePendingKill{}) &&
-        NOT UCk_Utils_EntityLifetime_UE::Get_IsPendingDestroy(*this, ECk_EntityLifetime_DestructionPhase::Teardown) &&
-        NOT UCk_Utils_EntityLifetime_UE::Get_IsPendingDestroy(*this, ECk_EntityLifetime_DestructionPhase::Destroyed);
+    // Resolve once for this read. As in Get_IsPendingDestroy(Teardown / Destroyed),
+    // BeginDestroy alone still permits access. Never create pools during a validity probe.
+    const auto* Reg = ck::registry_table::TryResolve(_RegistryHandle);
+    if (Reg == nullptr)
+    { return false; }
+
+    const auto Id = _Entity.Get_ID();
+    return Reg->valid(Id) && NOT Reg->any_of<
+        ck::FTag_DestroyEntity_Teardown,
+        ck::FTag_DestroyEntity_Await,
+        ck::FTag_DestroyEntity_Finalize>(Id);
 }
 
 auto
