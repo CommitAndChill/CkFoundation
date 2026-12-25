@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: MIT
 
 #include <Jolt/Jolt.h>
+#include <Jolt/Core/Array.h>
+#include <cstring>
 
 #include <Jolt/Physics/Collision/BroadPhase/QuadTree.h>
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseQuadTree.h>
@@ -23,6 +25,46 @@ JPH_SUPPRESS_WARNINGS_STD_END
 #endif // JPH_DUMP_BROADPHASE_TREE
 
 JPH_NAMESPACE_BEGIN
+
+namespace
+{
+	// Consecutive insertions can wrap the root faster than the next physics step can
+	// rebalance it. Partial rebuilds can also keep whole subtrees. Neither a query nor
+	// tree maintenance may drop children while that happens. Keep normal walks local;
+	// only a deep traversal allocates, and each concurrent or nested walk owns its spill.
+	template <class T, int InlineCount>
+	class TreeStack final : public NonCopyable
+	{
+	public:
+		JPH_INLINE T &			operator [] (int inIndex)				{ return mData[inIndex]; }
+		JPH_INLINE const T &	operator [] (int inIndex) const			{ return mData[inIndex]; }
+
+		// The current node has already been copied out. SIMD pushes write all four
+		// lanes even when there are fewer than four hits.
+		JPH_INLINE void			Reserve(int inLive, int inExtra = 1)
+		{
+			if (inLive + inExtra > mCapacity)
+				Grow(inLive);
+		}
+
+	private:
+		void					Grow(int inLive)
+		{
+			static_assert(InlineCount >= 4 && std::is_trivially_copyable_v<T>);
+			const bool first_spill = mData == mInline;
+			mCapacity *= 2;
+			mSpill.resize(mCapacity);
+			if (first_spill)
+				std::memcpy(mSpill.data(), mInline, inLive * sizeof(T));
+			mData = mSpill.data();
+		}
+
+		T						mInline[InlineCount];
+		T *						mData = mInline;
+		int						mCapacity = InlineCount;
+		Array<T>				mSpill;
+	};
+}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////
 // QuadTree::Node
@@ -151,7 +193,7 @@ QuadTree::~QuadTree()
 
 	// Collect all bodies
 	Allocator::Batch free_batch;
-	NodeID node_stack[cStackSize];
+	TreeStack<NodeID, cStackSize> node_stack;
 	node_stack[0] = root_node.GetNodeID();
 	JPH_ASSERT(node_stack[0].IsValid());
 	if (node_stack[0].IsNode())
@@ -169,7 +211,7 @@ QuadTree::~QuadTree()
 			for (NodeID child_node_id : node.mChildNodeID)
 				if (child_node_id.IsValid() && child_node_id.IsNode())
 				{
-					JPH_ASSERT(top < cStackSize);
+					node_stack.Reserve(top);
 					node_stack[top] = child_node_id;
 					top++;
 				}
@@ -263,7 +305,7 @@ void QuadTree::UpdatePrepare(const BodyVector &inBodies, TrackingVector &ioTrack
 	NodeID *cur_node_id = node_ids;
 
 	// Collect all bodies
-	NodeID node_stack[cStackSize];
+	TreeStack<NodeID, cStackSize> node_stack;
 	node_stack[0] = root_node.GetNodeID();
 	JPH_ASSERT(node_stack[0].IsValid());
 	int top = 0;
@@ -301,21 +343,8 @@ void QuadTree::UpdatePrepare(const BodyVector &inBodies, TrackingVector &ioTrack
 				for (NodeID child_node_id : node.mChildNodeID)
 					if (child_node_id.IsValid())
 					{
-						if (top < cStackSize)
-						{
-							node_stack[top] = child_node_id;
-							top++;
-						}
-						else
-						{
-							JPH_ASSERT(false, "Stack full!\n"
-								"This must be a very deep tree. Are you batch adding bodies through BodyInterface::AddBodiesPrepare/AddBodiesFinalize?\n"
-								"If you add lots of bodies through BodyInterface::AddBody you may need to call PhysicsSystem::OptimizeBroadPhase to rebuild the tree.");
-
-							// Falling back to adding the node as a whole
-							*cur_node_id = child_node_id;
-							++cur_node_id;
-						}
+						node_stack.Reserve(top);
+						node_stack[top++] = child_node_id;
 					}
 
 				// Mark node to be freed
@@ -534,7 +563,7 @@ QuadTree::NodeID QuadTree::BuildTree(const BodyVector &inBodies, TrackingVector 
 		Vec3			mNodeBoundsMax;
 	};
 	static_assert(sizeof(StackEntry) == 64);
-	StackEntry stack[cStackSize / 4]; // We don't process 4 at a time in this loop but 1, so the stack can be 4x as small
+	TreeStack<StackEntry, cStackSize / 4> stack; // We don't process 4 at a time in this loop but 1, so the stack can be 4x as small
 	int top = 0;
 
 	// Create root node
@@ -613,9 +642,9 @@ QuadTree::NodeID QuadTree::BuildTree(const BodyVector &inBodies, TrackingVector 
 			else if (num_bodies > 1)
 			{
 				// Allocate new node
-				StackEntry &new_stack = stack[++top];
-				JPH_ASSERT(top < cStackSize / 4);
 				uint32 next_depth = cur_stack.mDepth + 1;
+				stack.Reserve(top + 1);
+				StackEntry &new_stack = stack[++top];
 				new_stack.mNodeIdx = AllocateNode(inMaxDepthMarkChanged > next_depth);
 				new_stack.mChildIdx = -1;
 				new_stack.mDepth = next_depth;
@@ -837,7 +866,7 @@ void QuadTree::AddBodiesAbort(TrackingVector &ioTracking, const AddState &inStat
 {
 	// Collect all bodies
 	Allocator::Batch free_batch;
-	NodeID node_stack[cStackSize];
+	TreeStack<NodeID, cStackSize> node_stack;
 	node_stack[0] = inState.mLeafID;
 	JPH_ASSERT(node_stack[0].IsValid());
 	int top = 0;
@@ -858,7 +887,7 @@ void QuadTree::AddBodiesAbort(TrackingVector &ioTracking, const AddState &inStat
 			for (NodeID sub_child_node_id : node.mChildNodeID)
 				if (sub_child_node_id.IsValid())
 				{
-					JPH_ASSERT(top < cStackSize);
+					node_stack.Reserve(top);
 					node_stack[top] = sub_child_node_id;
 					top++;
 				}
@@ -958,7 +987,7 @@ JPH_INLINE void QuadTree::WalkTree(const ObjectLayerFilter &inObjectLayerFilter,
 	uint64 start = GetProcessorTickCount();
 #endif // JPH_TRACK_BROADPHASE_STATS
 
-	NodeID node_stack[cStackSize];
+	TreeStack<NodeID, cStackSize> node_stack;
 	node_stack[0] = root_node.GetNodeID();
 	int top = 0;
 	do
@@ -997,33 +1026,26 @@ JPH_INLINE void QuadTree::WalkTree(const ObjectLayerFilter &inObjectLayerFilter,
 		{
 			JPH_IF_TRACK_BROADPHASE_STATS(++nodes_visited;)
 
-			// Check if stack can hold more nodes
-			if (top + 4 < cStackSize)
-			{
-				// Process normal node
-				const Node &node = mAllocator->Get(child_node_id.GetNodeIndex());
-				JPH_ASSERT(IsAligned(&node, JPH_CACHE_LINE_SIZE));
+			node_stack.Reserve(top, 4);
+			// Process normal node
+			const Node &node = mAllocator->Get(child_node_id.GetNodeIndex());
+			JPH_ASSERT(IsAligned(&node, JPH_CACHE_LINE_SIZE));
 
-				// Load bounds of 4 children
-				Vec4 bounds_minx = Vec4::sLoadFloat4Aligned((const Float4 *)&node.mBoundsMinX);
-				Vec4 bounds_miny = Vec4::sLoadFloat4Aligned((const Float4 *)&node.mBoundsMinY);
-				Vec4 bounds_minz = Vec4::sLoadFloat4Aligned((const Float4 *)&node.mBoundsMinZ);
-				Vec4 bounds_maxx = Vec4::sLoadFloat4Aligned((const Float4 *)&node.mBoundsMaxX);
-				Vec4 bounds_maxy = Vec4::sLoadFloat4Aligned((const Float4 *)&node.mBoundsMaxY);
-				Vec4 bounds_maxz = Vec4::sLoadFloat4Aligned((const Float4 *)&node.mBoundsMaxZ);
+			// Load bounds of 4 children
+			Vec4 bounds_minx = Vec4::sLoadFloat4Aligned((const Float4 *)&node.mBoundsMinX);
+			Vec4 bounds_miny = Vec4::sLoadFloat4Aligned((const Float4 *)&node.mBoundsMinY);
+			Vec4 bounds_minz = Vec4::sLoadFloat4Aligned((const Float4 *)&node.mBoundsMinZ);
+			Vec4 bounds_maxx = Vec4::sLoadFloat4Aligned((const Float4 *)&node.mBoundsMaxX);
+			Vec4 bounds_maxy = Vec4::sLoadFloat4Aligned((const Float4 *)&node.mBoundsMaxY);
+			Vec4 bounds_maxz = Vec4::sLoadFloat4Aligned((const Float4 *)&node.mBoundsMaxZ);
 
-				// Load ids for 4 children
-				UVec4 child_ids = UVec4::sLoadInt4Aligned((const uint32 *)&node.mChildNodeID[0]);
+			// Load ids for 4 children
+			UVec4 child_ids = UVec4::sLoadInt4Aligned((const uint32 *)&node.mChildNodeID[0]);
 
-				// Check which sub nodes to visit
-				int num_results = ioVisitor.VisitNodes(bounds_minx, bounds_miny, bounds_minz, bounds_maxx, bounds_maxy, bounds_maxz, child_ids, top);
-				child_ids.StoreInt4((uint32 *)&node_stack[top]);
-				top += num_results;
-			}
-			else
-				JPH_ASSERT(false, "Stack full!\n"
-					"This must be a very deep tree. Are you batch adding bodies through BodyInterface::AddBodiesPrepare/AddBodiesFinalize?\n"
-					"If you add lots of bodies through BodyInterface::AddBody you may need to call PhysicsSystem::OptimizeBroadPhase to rebuild the tree.");
+			// Check which sub nodes to visit
+			int num_results = ioVisitor.VisitNodes(bounds_minx, bounds_miny, bounds_minz, bounds_maxx, bounds_maxy, bounds_maxz, child_ids, top);
+			child_ids.StoreInt4((uint32 *)&node_stack[top]);
+			top += num_results;
 		}
 
 		// Fetch next node until we find one that the visitor wants to see
@@ -1084,6 +1106,7 @@ void QuadTree::CastRay(const RayCast &inRay, RayCastBodyCollector &ioCollector, 
 			Vec4 fraction = RayAABox4(mOrigin, mInvDirection, inBoundsMinX, inBoundsMinY, inBoundsMinZ, inBoundsMaxX, inBoundsMaxY, inBoundsMaxZ);
 
 			// Sort so that highest values are first (we want to first process closer hits and we process stack top to bottom)
+			mFractionStack.Reserve(inStackTop, 4);
 			return SortReverseAndStore(fraction, mCollector.GetEarlyOutFraction(), ioChildNodeIDs, &mFractionStack[inStackTop]);
 		}
 
@@ -1099,7 +1122,7 @@ void QuadTree::CastRay(const RayCast &inRay, RayCastBodyCollector &ioCollector, 
 		Vec3					mOrigin;
 		RayInvDirection			mInvDirection;
 		RayCastBodyCollector &	mCollector;
-		float					mFractionStack[cStackSize];
+		TreeStack<float, cStackSize> mFractionStack;
 	};
 
 	Visitor visitor(inRay, ioCollector);
@@ -1342,6 +1365,7 @@ void QuadTree::CastAABox(const AABoxCast &inBox, CastShapeBodyCollector &ioColle
 			Vec4 fraction = RayAABox4(mOrigin, mInvDirection, bounds_min_x, bounds_min_y, bounds_min_z, bounds_max_x, bounds_max_y, bounds_max_z);
 
 			// Sort so that highest values are first (we want to first process closer hits and we process stack top to bottom)
+			mFractionStack.Reserve(inStackTop, 4);
 			return SortReverseAndStore(fraction, mCollector.GetPositiveEarlyOutFraction(), ioChildNodeIDs, &mFractionStack[inStackTop]);
 		}
 
@@ -1358,7 +1382,7 @@ void QuadTree::CastAABox(const AABoxCast &inBox, CastShapeBodyCollector &ioColle
 		Vec3						mExtent;
 		RayInvDirection				mInvDirection;
 		CastShapeBodyCollector &	mCollector;
-		float						mFractionStack[cStackSize];
+		TreeStack<float, cStackSize> mFractionStack;
 	};
 
 	Visitor visitor(inBox, ioCollector);
@@ -1376,7 +1400,7 @@ void QuadTree::FindCollidingPairs(const BodyVector &inBodies, const BodyID *inAc
 	JPH_ASSERT(inActiveBodies != nullptr);
 	JPH_ASSERT(inNumActiveBodies > 0);
 
-	NodeID node_stack[cStackSize];
+	TreeStack<NodeID, cStackSize> node_stack;
 
 	// Loop over all active bodies
 	for (int b1 = 0; b1 < inNumActiveBodies; ++b1)
@@ -1439,15 +1463,9 @@ void QuadTree::FindCollidingPairs(const BodyVector &inBodies, const BodyID *inAc
 					child_ids = UVec4::sSort4True(overlap, child_ids);
 
 					// Push them onto the stack
-					if (top + 4 < cStackSize)
-					{
-						child_ids.StoreInt4((uint32 *)&node_stack[top]);
-						top += num_results;
-					}
-					else
-						JPH_ASSERT(false, "Stack full!\n"
-							"This must be a very deep tree. Are you batch adding bodies through BodyInterface::AddBodiesPrepare/AddBodiesFinalize?\n"
-							"If you add lots of bodies through BodyInterface::AddBody you may need to call PhysicsSystem::OptimizeBroadPhase to rebuild the tree.");
+					node_stack.Reserve(top, 4);
+					child_ids.StoreInt4((uint32 *)&node_stack[top]);
+					top += num_results;
 				}
 			}
 			--top;
@@ -1476,7 +1494,7 @@ void QuadTree::ValidateTree(const BodyVector &inBodies, const TrackingVector &in
 		uint32			mNodeIndex;
 		uint32			mParentNodeIndex;
 	};
-	StackEntry stack[cStackSize];
+	TreeStack<StackEntry, cStackSize> stack;
 	stack[0].mNodeIndex = inNodeIndex;
 	stack[0].mParentNodeIndex = cInvalidNodeIndex;
 	int top = 0;
@@ -1505,7 +1523,7 @@ void QuadTree::ValidateTree(const BodyVector &inBodies, const TrackingVector &in
 				{
 					// Child is a node, recurse
 					uint32 child_idx = child_node_id.GetNodeIndex();
-					JPH_ASSERT(top < cStackSize);
+					stack.Reserve(top);
 					StackEntry &new_entry = stack[top++];
 					new_entry.mNodeIndex = child_idx;
 					new_entry.mParentNodeIndex = cur_stack.mNodeIndex;
@@ -1564,7 +1582,7 @@ void QuadTree::DumpTree(const NodeID &inRoot, const char *inFileNamePrefix) cons
 	f << "digraph {\n";
 
 	// Iterate the entire tree
-	NodeID node_stack[cStackSize];
+	TreeStack<NodeID, cStackSize> node_stack;
 	node_stack[0] = inRoot;
 	JPH_ASSERT(node_stack[0].IsValid());
 	int top = 0;
@@ -1596,7 +1614,7 @@ void QuadTree::DumpTree(const NodeID &inRoot, const char *inFileNamePrefix) cons
 			for (NodeID child_node_id : node.mChildNodeID)
 				if (child_node_id.IsValid())
 				{
-					JPH_ASSERT(top < cStackSize);
+					node_stack.Reserve(top);
 					node_stack[top] = child_node_id;
 					top++;
 
