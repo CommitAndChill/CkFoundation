@@ -138,7 +138,8 @@ auto
         const FCk_Handle& InExcludedEntity)
     -> bool
 {
-    auto Visited = TSet<FCk_Handle>{};
+    // Most world and ownership queries walk only a few parents. Deeper chains still grow normally.
+    auto Visited = TSet<FCk_Handle, DefaultKeyFuncs<FCk_Handle>, TInlineSetAllocator<8>>{};
     auto Current = InHandle;
     while (true)
     {
@@ -160,10 +161,14 @@ auto
             { return false; }
         }
 
-        if (Current == InExcludedEntity || Visited.Contains(Current))
+        if (Current == InExcludedEntity)
         { return false; }
 
-        Visited.Add(Current);
+        auto AlreadyVisited = false;
+        Visited.Add(Current, &AlreadyVisited);
+        if (AlreadyVisited)
+        { return false; }
+
         if (NOT Current.Has<ck::FFragment_LifetimeOwner>())
         { return true; }
 
