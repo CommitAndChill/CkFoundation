@@ -31,6 +31,73 @@ DECLARE_DWORD_COUNTER_STAT(TEXT("Crowd Neighbors Kept"), STAT_CkCrowd_NeighborsK
 
 namespace ck
 {
+    struct FProcessor_CrowdAgent_NeighborSync::FOverlapSamples
+    {
+        struct FSample
+        {
+            FCk_Handle _Owner;
+            FVector _Location = FVector::ZeroVector;
+            FVector _Velocity = FVector::ZeroVector;
+            const FFragment_CrowdAvoidanceVolume_ProbeRef* _Volume = nullptr;
+            ECk_CrowdAvoidanceVolume_TraversalPolicy _Policy = ECk_CrowdAvoidanceVolume_TraversalPolicy::HardExclude;
+#if !CK_DISABLE_ENSURE_CHECKS
+            TOptional<float> _ValidatedRadius;
+#endif
+        };
+
+        TMap<FCk_Handle, FSample> _ByProbe;
+
+        static auto
+        TrySample(const FCk_Handle& InProbe, const FCk_Handle& InSelf, FSample& OutSample) -> bool
+        {
+            if (ck::Is_NOT_Valid(InProbe))
+            { return false; }
+
+            auto Owner = UCk_Utils_EntityLifetime_UE::Get_LifetimeOwner(InProbe);
+            if (ck::Is_NOT_Valid(Owner) || Owner == InSelf)
+            { return false; }
+
+            auto Transform = UCk_Utils_Transform_UE::Cast(Owner);
+            if (ck::Is_NOT_Valid(Transform))
+            { return false; }
+
+            if (UCk_Utils_CrowdAvoidanceVolume_UE::Has(Owner))
+            {
+                if (NOT Owner.Has<FTag_CrowdAvoidanceVolume_HasRuntime>() ||
+                    NOT Owner.Has<FFragment_CrowdAvoidanceVolume_ProbeRef>())
+                { return false; }
+
+                OutSample._Volume = &Owner.Get<FFragment_CrowdAvoidanceVolume_ProbeRef>();
+                OutSample._Policy = Owner.Get<FFragment_CrowdAvoidanceVolume_Params>().Get_TraversalPolicy();
+            }
+            else
+            {
+                // A disabled agent can still overlap until the broadphase catches up.
+                if (NOT UCk_Utils_CrowdAgent_UE::Has(Owner) || Owner.Has<FTag_CrowdAgent_Disabled>())
+                { return false; }
+
+                OutSample._Location = UCk_Utils_Transform_UE::Get_EntityCurrentLocation(Transform);
+                auto Velocity = UCk_Utils_Velocity_UE::Cast(Owner);
+                if (ck::IsValid(Velocity))
+                { OutSample._Velocity = UCk_Utils_Velocity_UE::Get_CurrentVelocity(Velocity); }
+            }
+
+            OutSample._Owner = Owner;
+            return true;
+        }
+    };
+
+    auto
+        FProcessor_CrowdAgent_NeighborSync::
+        DoTick(TimeType InDeltaT) -> void
+    {
+        // A packed aisle sees the same probes from many agents. Their source fragments are read-only
+        // for this dispatch. Scope the sample lifetime to this pass even when the scheduler pumps twice.
+        auto Samples = FOverlapSamples{};
+        const auto Scope = TGuardValue<FOverlapSamples*>{_GameThreadSamples, &Samples};
+        TParallelProcessor::DoTick(InDeltaT);
+    }
+
     auto
         FProcessor_CrowdAgent_NeighborSync::
         ForEachEntity(
@@ -75,76 +142,73 @@ namespace ck
         {
             SCOPE_CYCLE_COUNTER(STAT_CkCrowd_NeighborSync_MapOverlaps);
 
+            // Workers keep independent reads. Only the game thread can access the map.
+            auto* Samples = IsInGameThread() ? _GameThreadSamples : nullptr;
             for (const auto& Overlap : Overlaps)
             {
                 // A probe overlaps the OTHER PROBE, never the other agent — hence the lifetime-owner hop.
-                auto OtherProbeChild = Overlap.Get_OtherEntity();
-                if (ck::Is_NOT_Valid(OtherProbeChild))
-                { continue; }
+                const auto& OtherProbeChild = Overlap.Get_OtherEntity();
+                auto* Sample = Samples ? Samples->_ByProbe.Find(OtherProbeChild) : nullptr;
+                auto Local = FOverlapSamples::FSample{};
+                if (Sample == nullptr)
+                {
+                    if (NOT FOverlapSamples::TrySample(OtherProbeChild, SelfHandle, Local))
+                    { continue; }
 
-                auto OtherAgent = UCk_Utils_EntityLifetime_UE::Get_LifetimeOwner(OtherProbeChild);
-                if (ck::Is_NOT_Valid(OtherAgent))
-                { continue; }
+                    Sample = Samples ? &Samples->_ByProbe.Add(OtherProbeChild, Local) : &Local;
+                }
 
+                const auto& OtherAgent = Sample->_Owner;
                 if (OtherAgent == SelfHandle)
                 { continue; }
 
-                auto OtherTransform = UCk_Utils_Transform_UE::Cast(OtherAgent);
-                if (ck::Is_NOT_Valid(OtherTransform))
-                { continue; }
-
-                if (UCk_Utils_CrowdAvoidanceVolume_UE::Has(OtherAgent))
+                if (Sample->_Volume != nullptr)
                 {
-                    const auto HasRuntimeState =
-                        OtherAgent.Has<FTag_CrowdAvoidanceVolume_HasRuntime>() &&
-                        OtherAgent.Has<FFragment_CrowdAvoidanceVolume_ProbeRef>();
-                    if (NOT HasRuntimeState)
-                    { continue; }
-
-                    const auto& Runtime = OtherAgent.Get<FFragment_CrowdAvoidanceVolume_ProbeRef>();
-                    const auto& VolumeParams = OtherAgent.Get<FFragment_CrowdAvoidanceVolume_Params>();
+                    const auto& Runtime = *Sample->_Volume;
                     const auto& Obb = Runtime.Get_AuthoredObb();
-                    const auto RuntimeIsValid = ck::IsValid(Runtime.Get_Markup())
-                        && Obb.IsFiniteAndPositive();
-                    CK_ENSURE_IF_NOT(RuntimeIsValid,
-                        TEXT("CrowdAvoidanceVolume [{}] has runtime state but no valid canonical OBB/markup"),
-                        OtherAgent)
-                    { continue; }
+#if !CK_DISABLE_ENSURE_CHECKS
+                    // Only radius affects expansion. Never reuse a failure or another agent's route decision.
+                    const auto Radius = InTunables.Get_Radius();
+                    if (NOT Sample->_ValidatedRadius.IsSet() || Sample->_ValidatedRadius.GetValue() != Radius)
+                    {
+                        const auto RuntimeIsValid = ck::IsValid(Runtime.Get_Markup())
+                            && Obb.IsFiniteAndPositive();
+                        CK_ENSURE_IF_NOT(RuntimeIsValid,
+                            TEXT("CrowdAvoidanceVolume [{}] has runtime state but no valid canonical OBB/markup"),
+                            OtherAgent)
+                        { continue; }
 
-                    const auto ExpandedObb = crowd_avoidance_volume::MakeEffectiveAgentObb(
-                        Obb, Runtime.Get_PaintedObb(), InTunables.Get_Radius());
-                    const auto ExpandedObbIsValid = ExpandedObb.IsFiniteAndPositive();
-                    CK_ENSURE_IF_NOT(ExpandedObbIsValid,
-                        TEXT("CrowdAvoidanceVolume [{}] produced an invalid agent-expanded OBB"),
-                        OtherAgent)
-                    { continue; }
+                        const auto ExpandedObb = crowd_avoidance_volume::MakeEffectiveAgentObb(
+                            Obb, Runtime.Get_PaintedObb(), Radius);
+                        const auto ExpandedObbIsValid = ExpandedObb.IsFiniteAndPositive();
+                        CK_ENSURE_IF_NOT(ExpandedObbIsValid,
+                            TEXT("CrowdAvoidanceVolume [{}] produced an invalid agent-expanded OBB"),
+                            OtherAgent)
+                        { continue; }
+                        Sample->_ValidatedRadius = Radius;
+                    }
+#endif
 
-                    const auto IsHardExclude = VolumeParams.Get_TraversalPolicy() ==
-                        ECk_CrowdAvoidanceVolume_TraversalPolicy::HardExclude;
-                    const auto IsVoxelRoute = InHandle.Has<FTag_CrowdAgent_Flying>() ||
-                        InPathFollow.Get_ActiveProvider() ==
-                            ECk_CrowdAgent_PathProvider::VoxelNav;
                     const auto PolicyAllowsInstalledPath =
-                        VolumeParams.Get_TraversalPolicy() ==
+                        Sample->_Policy ==
                             ECk_CrowdAvoidanceVolume_TraversalPolicy::CostOnly ||
-                        (VolumeParams.Get_TraversalPolicy() ==
+                        (Sample->_Policy ==
                             ECk_CrowdAvoidanceVolume_TraversalPolicy::AvoidIfPossible &&
                          InPathFollow.Get_PlanPhase() == ECk_CrowdAgent_PlanPhase::Permissive);
                     const auto HasInstalledTraversableWalk =
+                        PolicyAllowsInstalledPath &&
                         Runtime.Get_ConfirmedOnMesh() &&
+                        InPathFollow.Get_ActiveProvider() != ECk_CrowdAgent_PathProvider::VoxelNav &&
                         InHandle.Has<FTag_CrowdAgent_Walking>() &&
                         NOT InHandle.Has<FTag_CrowdAgent_PathPending>() &&
-                        NOT IsVoxelRoute &&
-                        PolicyAllowsInstalledPath;
+                        NOT InHandle.Has<FTag_CrowdAgent_Flying>();
 
                     // A confirmed route that deliberately pays this volume's cost owns the motion
                     // decision, including while the body is inside the OBB. Every other state keeps
                     // the local wall: async paint/rebuild, idle or pushed-inside escape, an in-flight
                     // replacement path, VoxelNav (which cannot consume Recast area policy), and hard
                     // exclusion.
-                    const auto KeepForRebuildOrEscape = IsHardExclude ||
-                        NOT HasInstalledTraversableWalk;
-                    if (KeepForRebuildOrEscape)
+                    if (NOT HasInstalledTraversableWalk)
                     {
                         // The cached OBB is canonical: yaw-only scale-one transform plus world extents.
                         // The parallel sampler therefore cannot apply authored scale a second time.
@@ -155,23 +219,9 @@ namespace ck
                     continue;
                 }
 
-                if (NOT UCk_Utils_CrowdAgent_UE::Has(OtherAgent))
-                { continue; }
-
-                // Its probe can still overlap for the frames the broadphase takes to drop it.
-                if (OtherAgent.Has<FTag_CrowdAgent_Disabled>())
-                { continue; }
-
-                const auto OtherLoc = UCk_Utils_Transform_UE::Get_EntityCurrentLocation(OtherTransform);
-
-                auto OtherVelocity = UCk_Utils_Velocity_UE::Cast(OtherAgent);
-                const auto OtherVel = ck::IsValid(OtherVelocity)
-                    ? UCk_Utils_Velocity_UE::Get_CurrentVelocity(OtherVelocity)
-                    : FVector::ZeroVector;
-
-                const auto RelativeOffset = OtherLoc - SelfLoc;
+                const auto RelativeOffset = Sample->_Location - SelfLoc;
                 const auto Distance = static_cast<float>(RelativeOffset.Size());
-                const auto RelativeVelocity = OtherVel - SelfVel;
+                const auto RelativeVelocity = Sample->_Velocity - SelfVel;
 
                 InNeighborCache._Neighbors.Emplace(FCk_CrowdAgent_Neighbor{
                     OtherAgent,

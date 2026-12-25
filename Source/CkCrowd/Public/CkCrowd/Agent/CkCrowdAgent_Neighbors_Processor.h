@@ -39,6 +39,8 @@ namespace ck
         using TParallelProcessor::TParallelProcessor;
 
     public:
+        auto DoTick(TimeType InDeltaT) -> void;
+
         auto
         ForEachEntity(
             TimeType InDeltaT,
@@ -49,6 +51,10 @@ namespace ck
             const FFragment_CrowdAgent_PathFollow& InPathFollow,
             FFragment_CrowdAgent_NeighborCache& InNeighborCache,
             FFragment_CrowdAgent_AvoidanceVolumeCache& InAvoidanceVolumeCache) const -> void;
+
+    private:
+        struct FOverlapSamples;
+        FOverlapSamples* _GameThreadSamples = nullptr;
     };
 }
 
