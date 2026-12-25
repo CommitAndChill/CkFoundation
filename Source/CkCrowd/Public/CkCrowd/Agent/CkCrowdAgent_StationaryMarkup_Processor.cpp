@@ -181,10 +181,17 @@ namespace ck
             TAG_Nav_Area_Crowd_Agent.GetTag()};
         MarkupRequest.Set_WorldTransform(FTransform{FQuat::Identity, Location});
 
-        InMarkup._Markup = UCk_Utils_NavSurface_UE::Request_AreaMarkup(
+        const auto Paint = UCk_Utils_NavSurface_UE::Request_AreaMarkup(
             UCk_Utils_EntityLifetime_UE::Get_WorldForEntity(InHandle),
             MarkupRequest,
             {});
+        if (ck::Is_NOT_Valid(Paint))
+        {
+            Remove_Markup(InHandle, InMarkup);
+            return;
+        }
+
+        InMarkup._Markup = Paint;
         InMarkup._MarkupLocation = Location;
         InMarkup._MarkupRadiusUu = HalfExtentXY;
         InMarkup._MarkupVerticalHalfExtentUu = HalfExtents.Z;

@@ -335,7 +335,20 @@ auto
         return {};
     }
 
+    // The transient world entity can still be readable during the final crowd pass, after
+    // population has closed. Reject before allocation and never attach work to a failed create.
+    if (NOT UCk_Utils_EntityLifetime_UE::Get_CanCreateEntity(WorldEntity))
+    {
+        InDelegate.ExecuteIfBound(WorldEntity, ECk_Request_OperationResult::Failed_NotEnqueued);
+        return {};
+    }
+
     auto MarkupEntity = UCk_Utils_EntityLifetime_UE::Request_CreateEntity(WorldEntity);
+    if (ck::Is_NOT_Valid(MarkupEntity))
+    {
+        InDelegate.ExecuteIfBound(WorldEntity, ECk_Request_OperationResult::Failed_NotEnqueued);
+        return {};
+    }
     MarkupEntity.Add<ck::FFragment_NavSurfaceMarkup>();
 
     if (InDelegate.IsBound())
