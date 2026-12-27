@@ -15,6 +15,7 @@
 #include "CkSnapshot/SaveGame/CkSnapshot_Header.h"
 #include "CkSnapshot/SaveGame/CkSnapshot_SlotMeta.h"
 #include "CkSnapshot/Snapshot/CkSnapshot_LoadReport.h"
+#include "CkSnapshot/Snapshot/CkSnapshot_LoadFixups.h"
 #include "CkSnapshot/Snapshot/CkSnapshot_RelaySpread.h"
 #include "CkSnapshot/Snapshot/CkSnapshot_SaveReport.h"
 #include "CkSnapshot/Subsystem/CkSnapshot_Delegates.h"
@@ -617,6 +618,7 @@ private:
     // v3 rebuild+hydrate state (deserialized at Request_Load, consumed across the frame-spanning machine)
     FCk_Snapshot_V3_Tables _V3Tables;
     TSharedPtr<const struct FCk_Snapshot_ArchiveVersions> _ArchiveVersions;
+    ck::snapshot::FLoadFixups _LoadFixups;
     uint64 _InitializationEpoch = 0;
     FCk_Handle _InitializationTransient;
     bool _InitializationReleased = false;

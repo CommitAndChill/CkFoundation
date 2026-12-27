@@ -97,6 +97,22 @@ records none. This is what lets a **frontend** Load button work: re-opening the 
 re-open the main menu and then rebuild a gameplay world into it, and a cross-map save would restore
 into the wrong level.
 
+## Reading an older V3 slot
+
+The SaveGame envelope supplies the writer's engine, package and custom versions. Use
+`ck::snapshot::FSnapshotReader` with the slot's shared archive versions for nested bytes,
+including deferred script fields and offline inspection. A new memory reader would otherwise
+interpret versioned fields such as FText using the running engine's layout. A caller with
+in-memory tables and no envelope keeps the normal memory-reader defaults.
+
+For a game-specific migration, subscribe to `ck::snapshot::OnPrepareLoadFixups()` in module
+startup and remove the binding on shutdown. Inspect immutable tables once per accepted load.
+Use `BeforeSpawn` for a saved ID whose valid runtime spawn parameters must be normalized
+before construction. Use `AfterRebuild` to associate saved evidence with mapped entities
+after ownership restoration and before hydration. Never retain references to the tables or
+mapping. The subsystem discards both sets of callbacks after use or on abort. Wait for a
+successful load and verify live ownership before moving items or changing gameplay state.
+
 ---
 
 ## Authoring a persistence handler (the load-bearing recipe)

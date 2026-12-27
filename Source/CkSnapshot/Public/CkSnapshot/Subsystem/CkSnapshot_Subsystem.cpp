@@ -74,6 +74,12 @@
 
 // --------------------------------------------------------------------------------------------------------------------
 
+auto ck::snapshot::OnPrepareLoadFixups() -> FPrepareLoadFixups&
+{
+    static auto Prepare = FPrepareLoadFixups{};
+    return Prepare;
+}
+
 namespace ck_snapshot_subsystem
 {
     constexpr auto UserIndex = 0;
@@ -757,6 +763,9 @@ void
     _RebuildLastMappedCount = 0;
     _RebuildStallTicks = 0;
     _RebuildEscalated = false;
+
+    _LoadFixups = {};
+    ck::snapshot::OnPrepareLoadFixups().Broadcast(_V3Tables, _ArchiveVersions, _LoadFixups);
 
     {
         auto EngineOwned = 0, ConstructSpawned = 0, RuntimeSpawned = 0, Bridged = 0;
@@ -1501,6 +1510,9 @@ auto
 
                         _SpawnedRuntimeIds.Add(SavedId);
                         auto Params = DoDeserialize_V3Blob(Entry.Get_SpawnParamsBytes());
+                        if (const auto* Normalize = _LoadFixups.BeforeSpawn.Find(SavedId);
+                            Normalize != nullptr && *Normalize && Params.IsValid())
+                        { (*Normalize)(Params); }
                         auto OnSpawnRequestCompleted = FCk_Delegate_Request_OnCompleted{};
                         OnSpawnRequestCompleted.BindDynamic(
                             this, &UCk_Snapshot_Subsystem_UE::DoOnRuntimeEntityScriptSpawnRequestCompleted);
@@ -2006,6 +2018,12 @@ auto
     _HydrationEnqueued = true;
 
     DoRestore_SavedOwnership();
+    for (const auto& Bind : _LoadFixups.AfterRebuild)
+    {
+        if (Bind)
+        { Bind(_SavedIdMap); }
+    }
+    _LoadFixups = {};
     DoFinalize_Initialization();
     DoApply_SavedTransforms();
 
@@ -3983,6 +4001,7 @@ auto
     _PendingTeardownRoots.Reset();
     _V3Tables = FCk_Snapshot_V3_Tables{};
     _ArchiveVersions.Reset();
+    _LoadFixups = {};
     _SavedIdMap.Reset();
     _RelaySpreads.Reset();
     _MappedLiveEntities.Reset();
