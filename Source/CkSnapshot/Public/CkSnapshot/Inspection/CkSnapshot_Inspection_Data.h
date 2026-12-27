@@ -359,6 +359,7 @@ private:
 
     bool                                _HeaderRecovered = false;
     FCk_Snapshot_HeaderV3               _Header;
+    TSharedPtr<const struct FCk_Snapshot_ArchiveVersions> _ArchiveVersions;
     ECk_SnapshotInspection_ReadStatus   _ReadStatus = ECk_SnapshotInspection_ReadStatus::IoFailure;
     ECk_SnapshotInspection_Compatibility _Compatibility = ECk_SnapshotInspection_Compatibility::Unknown;
 
@@ -383,6 +384,7 @@ public:
     CK_PROPERTY(_SaveGameClassPath);
     CK_PROPERTY(_HeaderRecovered);
     CK_PROPERTY(_Header);
+    CK_PROPERTY(_ArchiveVersions);
     CK_PROPERTY(_ReadStatus);
     CK_PROPERTY(_Compatibility);
     CK_PROPERTY(_SnapshotByteCount);

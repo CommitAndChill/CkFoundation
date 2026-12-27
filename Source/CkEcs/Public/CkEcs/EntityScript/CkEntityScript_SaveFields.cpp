@@ -7,7 +7,7 @@
 #include "CkEcs/Persistence/CkPersistenceHandlerRegistry.h"
 #include "CkEcs/Persistence/CkPersistenceHandlerRegistry.inl.h" // Register_* entry-point bodies
 
-#include <Serialization/MemoryReader.h>
+#include "CkEcs/Snapshot/CkSnapshot_Archive.h"
 #include <Serialization/MemoryWriter.h>
 #include <Serialization/ObjectAndNameAsStringProxyArchive.h>
 #include <UObject/UnrealType.h>
@@ -102,7 +102,7 @@ namespace ck_entity_script_save_fields
                                 "[{}] != current [{}]; applying recognized fields by name"), Entity, Payload.Get_ScriptClassPath(), CurrentClassPath);
                         }
 
-                        auto Reader = FMemoryReader{Payload.Get_FieldBytes(), /*bIsPersistent=*/true};
+                        auto Reader = ck::snapshot::FSnapshotReader{Payload.Get_FieldBytes(), Payload.Get_ArchiveVersions()};
                         constexpr auto LoadIfFindFails = true;
                         auto Proxy = FObjectAndNameAsStringProxyArchive{Reader, LoadIfFindFails};
                         Proxy.ArIsSaveGame = true;      // restore ONLY the CPF_SaveGame fields (symmetric with Produce)

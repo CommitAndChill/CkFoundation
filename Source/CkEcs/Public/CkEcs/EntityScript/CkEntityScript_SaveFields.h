@@ -32,9 +32,13 @@ private:
     UPROPERTY()
     TArray<uint8> _FieldBytes;
 
+    // Non-reflected: keep the envelope alive until deferred field replay, never save it in the payload.
+    TSharedPtr<const struct FCk_Snapshot_ArchiveVersions> _ArchiveVersions;
+
 public:
     CK_PROPERTY(_ScriptClassPath);
     CK_PROPERTY(_FieldBytes);
+    CK_PROPERTY(_ArchiveVersions);
 };
 
 // --------------------------------------------------------------------------------------------------------------------

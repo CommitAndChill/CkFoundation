@@ -16,7 +16,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
-#include "Serialization/MemoryReader.h"
+#include "CkEcs/Snapshot/CkSnapshot_Archive.h"
 #include "Serialization/ObjectAndNameAsStringProxyArchive.h"
 #include "Templates/Function.h"
 #include "UObject/SoftObjectPath.h"
@@ -1144,6 +1144,7 @@ namespace ck::snapshot
         {
             InOutDocument.Set_SaveGameClassPath(InSaveGame.GetClass()->GetPathName())
                          .Set_HeaderRecovered(true)
+                         .Set_ArchiveVersions(InSaveGame._ArchiveVersions)
                          .Set_Header(InSaveGame._HeaderV3);
 
             const auto FormatVersion = InSaveGame._HeaderV3.Get_FormatVersion();
@@ -1172,7 +1173,7 @@ namespace ck::snapshot
             }
 
             auto Tables = FCk_Snapshot_V3_Tables{};
-            auto Reader = FMemoryReader{InSaveGame._SnapshotBytesV3, /*bIsPersistent=*/true};
+            auto Reader = FSnapshotReader{InSaveGame._SnapshotBytesV3, InSaveGame._ArchiveVersions};
             FCk_Snapshot_V3_Tables::StaticStruct()->SerializeItem(Reader, &Tables, /*Defaults=*/nullptr);
 
             InOutDocument.Set_TableParseAttempted(true);
@@ -1337,6 +1338,7 @@ namespace ck::snapshot
         auto
             DoDecode_Blob(
                 const TArray<uint8>& InBytes,
+                const TSharedPtr<const FCk_Snapshot_ArchiveVersions>& InVersions,
                 ECk_SnapshotInspection_DecodePolicy InPolicy,
                 const FString& InDeclaredTypePath)
             -> FCk_SnapshotInspection_DecodeResult
@@ -1354,7 +1356,7 @@ namespace ck::snapshot
                 && FindObject<UScriptStruct>(nullptr, *InDeclaredTypePath) != nullptr;
 
             auto Decoded = FInstancedStruct{};
-            auto Reader = FMemoryReader{InBytes, /*bIsPersistent=*/true};
+            auto Reader = FSnapshotReader{InBytes, InVersions};
             const auto LoadIfFindFails = InPolicy == ECk_SnapshotInspection_DecodePolicy::AllowTypeLoad;
             auto Proxy = FObjectAndNameAsStringProxyArchive{Reader, LoadIfFindFails};
             Proxy.ArIsSaveGame = false;
@@ -1732,7 +1734,8 @@ namespace ck::snapshot
         }
 
         const auto& Entry = InDocument.Get_Payloads()[InPayloadIndex].Get_Entry();
-        return ck_snapshot_inspection::DoDecode_Blob(Entry.Get_PayloadBytes(), InPolicy, Entry.Get_TypePath());
+        return ck_snapshot_inspection::DoDecode_Blob(
+            Entry.Get_PayloadBytes(), InDocument.Get_ArchiveVersions(), InPolicy, Entry.Get_TypePath());
     }
 
     // ----------------------------------------------------------------------------------------------------------------
@@ -1762,7 +1765,8 @@ namespace ck::snapshot
         }
 
         const auto& Entry = InDocument.Get_Entities()[InEntityIndex].Get_Entry();
-        return ck_snapshot_inspection::DoDecode_Blob(Entry.Get_SpawnParamsBytes(), InPolicy, FString{});
+        return ck_snapshot_inspection::DoDecode_Blob(
+            Entry.Get_SpawnParamsBytes(), InDocument.Get_ArchiveVersions(), InPolicy, FString{});
     }
 }
 

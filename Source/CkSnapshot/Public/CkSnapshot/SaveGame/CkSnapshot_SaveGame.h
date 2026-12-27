@@ -26,6 +26,9 @@ public:
     // Not a UPROPERTY on purpose — see ck::snapshot::Serialize_BulkBytes, which Serialize() below routes it through.
     TArray<uint8> _SnapshotBytesV3;
 
+    // Reader state only. Never write a second version header into the snapshot.
+    TSharedPtr<const struct FCk_Snapshot_ArchiveVersions> _ArchiveVersions;
+
 public:
     virtual auto Serialize(FArchive& InAr) -> void override;
 };

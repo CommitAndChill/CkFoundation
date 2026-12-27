@@ -616,6 +616,7 @@ private:
 
     // v3 rebuild+hydrate state (deserialized at Request_Load, consumed across the frame-spanning machine)
     FCk_Snapshot_V3_Tables _V3Tables;
+    TSharedPtr<const struct FCk_Snapshot_ArchiveVersions> _ArchiveVersions;
     uint64 _InitializationEpoch = 0;
     FCk_Handle _InitializationTransient;
     bool _InitializationReleased = false;

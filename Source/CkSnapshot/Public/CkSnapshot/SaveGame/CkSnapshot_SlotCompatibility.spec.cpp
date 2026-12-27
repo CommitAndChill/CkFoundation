@@ -1,8 +1,12 @@
 #include "CkSnapshot/SaveGame/CkSnapshot_SaveGame.h"
 
 #include "CkSnapshot/SaveGame/CkSnapshot_SlotMeta.h"
+#include "CkEcs/Snapshot/CkSnapshot_Archive.h"
 
 #include "Kismet/GameplayStatics.h"
+#include "Serialization/MemoryWriter.h"
+#include "Serialization/ObjectAndNameAsStringProxyArchive.h"
+#include "UObject/FortniteMainBranchObjectVersion.h"
 
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
@@ -149,5 +153,47 @@ bool FCkTest_Snapshot_SlotCompatibility_PayloadGate::RunTest(const FString&)
 }
 
 // --------------------------------------------------------------------------------------------------------------------
+
+// FText gained a trailing editor-only FString. A reader using the process version instead of
+// the envelope will consume the first bytes of the following property as a string length.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FCkTest_Snapshot_NestedVersions,
+    "Ck.Snapshot.V3.NestedArchiveVersions",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCkTest_Snapshot_NestedVersions::RunTest(const FString&)
+{
+    const auto& Key = FFortniteMainBranchObjectVersion::GUID;
+    const auto OldVersion = 225; // UE 5.7.4
+    auto Bytes = TArray<uint8>{};
+    auto Writer = FMemoryWriter{Bytes, true};
+    auto Save = FObjectAndNameAsStringProxyArchive{Writer, false};
+    Save.SetCustomVersion(Key, OldVersion, NAME_None);
+    Save.SetShouldSkipUpdateCustomVersion(true);
+    auto Original = NSLOCTEXT("CkSnapshot", "NestedVersion", "Saved text");
+    auto NextField = int32{0};
+    static_cast<FArchive&>(Save) << Original << NextField;
+    TestEqual(TEXT("The fixture uses the old text layout"), Save.CustomVer(Key), OldVersion);
+
+    auto Envelope = FMemoryReader{Bytes, true};
+    Envelope.SetCustomVersions(Save.GetCustomVersions());
+    auto Versions = MakeShared<FCk_Snapshot_ArchiveVersions>(Envelope);
+    auto Reader = ck::snapshot::FSnapshotReader{Bytes, Versions};
+    auto Load = FObjectAndNameAsStringProxyArchive{Reader, false};
+    TestEqual(TEXT("Nested proxy inherits the writer version"), Load.CustomVer(Key), OldVersion);
+    TestTrue(TEXT("Reader borrows the envelope versions"), &Load.GetCustomVersions() == &Versions->_Custom);
+    auto Restored = FText{};
+    auto Tail = int32{-1};
+    static_cast<FArchive&>(Load) << Restored << Tail;
+    TestFalse(TEXT("Text and following field fit"), Load.IsError());
+    TestEqual(TEXT("Text survives"), Restored.ToString(), Original.ToString());
+    TestEqual(TEXT("Next field survives"), Tail, NextField);
+    TestEqual(TEXT("Read the entire payload"), Reader.Tell(), static_cast<int64>(Bytes.Num()));
+
+    auto Current = ck::snapshot::FSnapshotReader{Bytes, nullptr};
+    auto Default = FMemoryReader{Bytes, true};
+    TestEqual(TEXT("No stale versions leak into a new reader"), Current.CustomVer(Key), Default.CustomVer(Key));
+    return true;
+}
 
 #endif // WITH_DEV_AUTOMATION_TESTS

@@ -16,6 +16,8 @@
 
 #include "CkEcs/Snapshot/CkSaveKey_Fragment.h"                // EngineOwned rendezvous resolver
 #include "CkEcs/Subsystem/CkEcsWorld_Subsystem.h"
+#include "CkEcs/EntityScript/CkEntityScript_SaveFields.h"
+#include "CkEcs/Snapshot/CkSnapshot_Archive.h"
 #include "CkEcs/EntityLifetime/CkEntityLifetime_Utils.h"
 #include "CkEcs/EntityLifetime/CkEntityLifetime_Fragment.h"   // FFragment_LifetimeDependents, FTag_ConstructSpawned
 #include "CkEcs/Snapshot/CkSnapshot_RestoreMarker.h"           // FTag_Snapshot_SaveTransient (reconcile skip)
@@ -56,7 +58,6 @@
 #include "PlatformFeatures.h"       // ISaveGameSystem::GetSaveGameNames — slot enumeration
 #include "SaveGameSystem.h"
 #include "Serialization/BufferArchive.h"
-#include "Serialization/MemoryReader.h"
 #include "Serialization/ObjectAndNameAsStringProxyArchive.h"
 
 #include <Engine/Engine.h>      // GEngine->GetWorldContextFromWorld — the travel state the ?CkLoad option rides
@@ -100,13 +101,14 @@ namespace ck_snapshot_subsystem
     auto
         DoApply_ActorSaveFields(
             AActor* InActor,
-            const TArray<uint8>& InFieldBytes)
+            const TArray<uint8>& InFieldBytes,
+            const TSharedPtr<const FCk_Snapshot_ArchiveVersions>& InVersions)
         -> void
     {
         if (InActor == nullptr || InFieldBytes.IsEmpty())
         { return; }
 
-        auto Reader = FMemoryReader{InFieldBytes, /*bIsPersistent=*/true};
+        auto Reader = ck::snapshot::FSnapshotReader{InFieldBytes, InVersions};
         constexpr auto LoadIfFindFails = true;
         auto Proxy = FObjectAndNameAsStringProxyArchive{Reader, LoadIfFindFails};
         Proxy.ArIsSaveGame = true;      // restore ONLY the CPF_SaveGame properties, symmetric with the capture
@@ -666,8 +668,9 @@ void
     // Before teardown — a corrupt stream must abort while the world is still alive.
     _V3Tables = FCk_Snapshot_V3_Tables{};
     _V3Header = SaveGame->_HeaderV3;
+    _ArchiveVersions = SaveGame->_ArchiveVersions;
     {
-        auto Reader = FMemoryReader{SaveGame->_SnapshotBytesV3, /*bIsPersistent=*/true};
+        auto Reader = ck::snapshot::FSnapshotReader{SaveGame->_SnapshotBytesV3, _ArchiveVersions};
         FCk_Snapshot_V3_Tables::StaticStruct()->SerializeItem(Reader, &_V3Tables, /*Defaults=*/nullptr);
         if (Reader.IsError())
         {
@@ -1045,7 +1048,7 @@ auto
     if (InBytes.IsEmpty())
     { return Out; }
 
-    auto Reader = FMemoryReader{InBytes, /*bIsPersistent=*/true};
+    auto Reader = ck::snapshot::FSnapshotReader{InBytes, _ArchiveVersions};
     constexpr auto LoadIfFindFails = true;
     auto Proxy = FObjectAndNameAsStringProxyArchive{Reader, LoadIfFindFails};
     Proxy.ArIsSaveGame = false;      // symmetric with the capture's Serialize_OwnedStruct
@@ -1358,7 +1361,7 @@ auto
                                 // still converge before entity hydration resumes. Feature topology belongs in durable
                                 // entity data; ordinary SaveGame actor fields use the same replay path as respawns.
                                 ck_snapshot_subsystem::DoApply_ActorSaveFields(
-                                    AdoptedActor, Entry.Get_ActorSaveFieldBytes());
+                                    AdoptedActor, Entry.Get_ActorSaveFieldBytes(), _ArchiveVersions);
 
                                 constexpr auto Sweep = false;
                                 AdoptedActor->SetActorTransform(Entry.Get_ActorSpawnTransform(), Sweep,
@@ -1417,7 +1420,8 @@ auto
                             {
                                 _PendingBridgeActors.Add(SavedId, Actor);
                                 _PendingBridgeRowsByActor.Add(Actor, SavedId);
-                                ck_snapshot_subsystem::DoApply_ActorSaveFields(Actor, Entry.Get_ActorSaveFieldBytes());
+                                ck_snapshot_subsystem::DoApply_ActorSaveFields(
+                                    Actor, Entry.Get_ActorSaveFieldBytes(), _ArchiveVersions);
 
                                 // The finish transform IS the one the deferred spawn already applied, so it is the
                                 // default one — the same call the non-deferred SpawnActor made for us before.
@@ -2064,6 +2068,9 @@ auto
             ++PayloadsDropped;
             continue;
         }
+
+        if (auto* Fields = Data.GetMutablePtr<FCk_SaveData_EntityScriptFields>())
+        { Fields->Set_ArchiveVersions(_ArchiveVersions); }
 
         auto Entity = *Owner;
         Entity.AddOrGet<ck::FFragment_PendingHydration>().Enqueue(GetWorld(), MoveTemp(Data), _InitializationEpoch);
@@ -3975,6 +3982,7 @@ auto
     _ConvergenceSkippedSeries.Reset();
     _PendingTeardownRoots.Reset();
     _V3Tables = FCk_Snapshot_V3_Tables{};
+    _ArchiveVersions.Reset();
     _SavedIdMap.Reset();
     _RelaySpreads.Reset();
     _MappedLiveEntities.Reset();

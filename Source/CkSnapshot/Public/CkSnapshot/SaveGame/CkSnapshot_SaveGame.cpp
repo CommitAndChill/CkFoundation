@@ -1,6 +1,7 @@
 #include "CkSnapshot_SaveGame.h"
 
 #include "CkCore/Validation/CkIsValid.h"
+#include "CkEcs/Snapshot/CkSnapshot_Archive.h"
 
 #include "Kismet/GameplayStatics.h"
 #include "Serialization/Archive.h"
@@ -14,6 +15,9 @@ auto
     -> void
 {
     Super::Serialize(InAr);
+
+    if (InAr.IsLoading() && InAr.IsPersistent())
+    { _ArchiveVersions = MakeShared<FCk_Snapshot_ArchiveVersions>(InAr); }
 
     ck::snapshot::Serialize_BulkBytes(InAr, _SnapshotBytesV3);
 }
