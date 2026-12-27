@@ -61,6 +61,15 @@ Audio/VFX modules acquire a relay channel on the owning actor; the cue system br
   at once re-creates the Iris first-packet pressure the lazy-spawn design exists to avoid. The new
   channel replicates, becomes ready, and broadcasts `ChannelReadyChanged`, which re-drives pending
   acquires through the normal retry path.
+- **Waiting acquires resolve in the order they were made**, per lane (kind + PlayerState). `Promise_OnAcquired` queues
+  what it cannot resolve on the group; `DoBroadcastChannelReadyChanged` drains the queue front to back. Once a lane's
+  first waiter cannot resolve, the rest of that lane waits too, and other lanes carry on. A channel resolves up to one
+  ready poll (0.1 s) before it announces itself, so a new acquire drains the queue first and never overtakes: older
+  callbacks can therefore run inside someone else's `Promise_OnAcquired` call. An acquire made from a callback keeps its
+  parent's place, and a broadcast made from one asks for another pass instead of recursing. `Deinitialize` drops what
+  still waits and logs the count; `Get_PendingAcquireCount()` reads it. It was a native multicast until 2026-12-24,
+  which Unreal broadcasts last-bound first, so waiting commands reached the host in reverse. Rows:
+  `Ck.ActorRelay.Net.PendingAcquireOrder.*`.
 - **`Try_ResolvePending` is the sync-or-null escape hatch.** The Promise/Pending async subscription is
   the wrong fit for consumers that already drive a retry loop (an ECS processor re-evaluating every
   tick); CkStateMachine's owning-client push path uses it. Internal callers use `DoTryResolve` directly.

@@ -170,6 +170,13 @@ auto
     {
         RelaySubsystem->DoUnregisterGroup(this);
     }
+
+    if (NOT _PendingAcquires.IsEmpty())
+    {
+        ck::actorrelay::Log(TEXT("Dropping [{}] pending channel acquires in group [{}]: the world is going away"),
+            _PendingAcquires.Num(), Get_GroupTag());
+        _PendingAcquires.Reset();
+    }
 }
 
 // --------------------------------------------------------------------------------------------------------------------
@@ -237,7 +244,152 @@ auto
     DoBroadcastChannelReadyChanged()
     -> void
 {
-    _OnChannelReadyChanged.Broadcast();
+    DoResolve_PendingAcquires();
+}
+
+auto
+    UCk_ActorRelay_Group_Subsystem_Base_UE::
+    Get_PendingAcquireCount() const
+    -> int32
+{
+    return _PendingAcquires.Num();
+}
+
+auto
+    UCk_ActorRelay_Group_Subsystem_Base_UE::
+    DoPromise_OnAcquired(
+        FCk_Handle_PendingActorRelay& InPending,
+        TFunction<void(FCk_ActorRelay_ChannelResult)> InCallback,
+        TFunction<bool()> InIsListenerAlive)
+    -> void
+{
+    if (InPending._Resolved)
+    {
+        ck::actorrelay::Warning(TEXT("Promise_OnAcquired called on an already-resolved pending handle for group [{}]"),
+            Get_GroupTag());
+        return;
+    }
+
+    // An acquire made from a callback takes its parent's place in the queue; any other joins at the end.
+    const auto IsNested = _IsResolvingPendingAcquires;
+
+    if (NOT IsNested)
+    {
+        // A channel resolves up to one ready poll before it announces itself, so earlier acquires may still be queued.
+        DoResolve_PendingAcquires();
+        _ResolveCursor = _PendingAcquires.Num();
+    }
+
+    auto Result = FCk_ActorRelay_ChannelResult{};
+
+    if (NOT DoGet_HasEarlierPendingAcquire(InPending._Kind, InPending._PlayerState, _ResolveCursor))
+    {
+        // Resolving can grow the pool, and a new channel may announce itself from inside this call.
+        const auto ResolvingGuard = TGuardValue<bool>{_IsResolvingPendingAcquires, true};
+        Result = DoTryResolve(InPending);
+    }
+
+    if (ck::IsValid(Result))
+    {
+        InPending._Resolved = true;
+        InCallback(Result);
+    }
+    else
+    {
+        _ResolveCursor = FMath::Min(_ResolveCursor, _PendingAcquires.Num());
+        _PendingAcquires.Insert(
+            FPendingAcquire{InPending._Kind, InPending._PlayerState, MoveTemp(InCallback), MoveTemp(InIsListenerAlive)},
+            _ResolveCursor);
+        ++_ResolveCursor;
+    }
+
+    if (NOT IsNested && _NeedsAnotherResolvePass)
+    { DoResolve_PendingAcquires(); }
+}
+
+auto
+    UCk_ActorRelay_Group_Subsystem_Base_UE::
+    DoResolve_PendingAcquires()
+    -> void
+{
+    if (_IsResolvingPendingAcquires)
+    {
+        _NeedsAnotherResolvePass = true;
+        return;
+    }
+
+    const auto ResolvingGuard = TGuardValue<bool>{_IsResolvingPendingAcquires, true};
+
+    do
+    {
+        _NeedsAnotherResolvePass = false;
+        _ResolveCursor = 0;
+
+        // A callback may queue an acquire at the cursor, or empty the queue.
+        while (_ResolveCursor < _PendingAcquires.Num())
+        {
+            const auto Kind = _PendingAcquires[_ResolveCursor].Kind;
+            const auto PlayerState = _PendingAcquires[_ResolveCursor].PlayerState;
+
+            if (const auto& IsListenerAlive = _PendingAcquires[_ResolveCursor].IsListenerAlive;
+                IsListenerAlive && NOT IsListenerAlive())
+            {
+                _PendingAcquires.RemoveAt(_ResolveCursor);
+                continue;
+            }
+
+            if (Kind == ECk_ActorRelay_AcquireKind::ForPlayer && ck::Is_NOT_Valid(PlayerState))
+            {
+                ck::actorrelay::Log(TEXT("Dropping a pending channel acquire in group [{}]: the PlayerState it was "
+                    "requested for is gone"), Get_GroupTag());
+                _PendingAcquires.RemoveAt(_ResolveCursor);
+                continue;
+            }
+
+            if (DoGet_HasEarlierPendingAcquire(Kind, PlayerState, _ResolveCursor))
+            {
+                ++_ResolveCursor;
+                continue;
+            }
+
+            auto Pending = FCk_Handle_PendingActorRelay{};
+            Pending._GroupSubsystem = this;
+            Pending._Kind = Kind;
+            Pending._PlayerState = PlayerState;
+
+            const auto Result = DoTryResolve(Pending);
+
+            if (ck::Is_NOT_Valid(Result))
+            {
+                ++_ResolveCursor;
+                continue;
+            }
+
+            const auto Callback = MoveTemp(_PendingAcquires[_ResolveCursor].Callback);
+            _PendingAcquires.RemoveAt(_ResolveCursor);
+            Callback(Result);
+        }
+    }
+    while (_NeedsAnotherResolvePass);
+}
+
+auto
+    UCk_ActorRelay_Group_Subsystem_Base_UE::
+    DoGet_HasEarlierPendingAcquire(
+        ECk_ActorRelay_AcquireKind InKind,
+        const TWeakObjectPtr<APlayerState>& InPlayerState,
+        int32 InBeforeIndex) const
+    -> bool
+{
+    const auto NumBefore = FMath::Min(InBeforeIndex, _PendingAcquires.Num());
+
+    for (auto Index = 0; Index < NumBefore; ++Index)
+    {
+        if (_PendingAcquires[Index].Kind == InKind && _PendingAcquires[Index].PlayerState == InPlayerState)
+        { return true; }
+    }
+
+    return false;
 }
 
 auto
