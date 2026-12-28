@@ -344,11 +344,11 @@ namespace ck::inventory_handlers
 
         auto* Definition  = UCk_Utils_Item_UE::Get_Definition(SourceItem);
         auto ContextOwner = UCk_Utils_ContextOwner_UE::Get_ContextOwner(Base);
-        NewItem = UCk_Utils_Item_UE::Create(ContextOwner, Definition);
+        NewItem = UCk_Utils_Item_UE::TryCreateForInventory(ContextOwner, Definition);
 
         if (ck::Is_NOT_Valid(NewItem))
         {
-            ck::inventory::Warning(TEXT("SplitStack: Failed to create new item from definition"));
+            R = Result::Failed_NoSpaceForNewItem;
             return R;
         }
 
@@ -429,12 +429,9 @@ namespace ck::inventory_handlers
             if (UnitsBudget <= 0)
             { break; }
 
-            auto NewItem = UCk_Utils_Item_UE::Create(ContextOwner, Definition);
+            auto NewItem = UCk_Utils_Item_UE::TryCreateForInventory(ContextOwner, Definition);
             if (ck::Is_NOT_Valid(NewItem))
-            {
-                ck::inventory::Warning(TEXT("AddItemByDefinition: Failed to create item from definition"));
-                break;
-            }
+            { break; }
 
             auto CountForThisItem = int32{1};
             if (IsStackable)
@@ -697,18 +694,21 @@ namespace ck::inventory_handlers
                 return detail::MapAddResultToTransfer(SourceAccept);
             }
 
-            UCk_Utils_ItemTrait_Stackable_UE::Request_AdjustStackCount(InSourceItem, -MoveCount);
-
             auto TargetContextOwner = UCk_Utils_ContextOwner_UE::Get_ContextOwner(BaseTarget);
-            auto NewItem = UCk_Utils_Item_UE::Create(TargetContextOwner, Definition);
+            auto NewItem = UCk_Utils_Item_UE::TryCreateForInventory(TargetContextOwner, Definition);
 
             if (ck::Is_NOT_Valid(NewItem))
             {
-                UCk_Utils_ItemTrait_Stackable_UE::Request_AdjustStackCount(InSourceItem, +MoveCount);
-                ck::inventory::Warning(TEXT("TransferItem: Failed to create new item for partial transfer"));
+                // Existing stacks may already have accepted units. Keep their count and last item.
+                if (OutCountTransferred > 0)
+                {
+                    UCk_Utils_Inventory_UE::Request_MarkInventory_AsMayHaveChanged(BaseTarget);
+                    return ECk_Inventory_OperationResult_Transfer::Success_Partial;
+                }
                 return ECk_Inventory_OperationResult_Transfer::Failed_NoSpaceInTarget;
             }
 
+            UCk_Utils_ItemTrait_Stackable_UE::Request_AdjustStackCount(InSourceItem, -MoveCount);
             Definition->OnSplit(InSourceItem, NewItem);
             UCk_Utils_ItemTrait_Stackable_UE::Request_OverrideStackCount(NewItem, MoveCount);
 

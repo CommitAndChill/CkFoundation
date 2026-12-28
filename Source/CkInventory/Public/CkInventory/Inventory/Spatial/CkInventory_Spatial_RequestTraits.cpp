@@ -193,11 +193,11 @@ namespace ck::inventory_handlers
 
         auto* Definition  = UCk_Utils_Item_UE::Get_Definition(SourceItem);
         auto ContextOwner = UCk_Utils_ContextOwner_UE::Get_ContextOwner(Base);
-        NewItem = UCk_Utils_Item_UE::Create(ContextOwner, Definition);
+        NewItem = UCk_Utils_Item_UE::TryCreateForInventory(ContextOwner, Definition);
 
         if (ck::Is_NOT_Valid(NewItem))
         {
-            ck::inventory::Warning(TEXT("SplitStack: Failed to create new item from definition"));
+            R = Result::Failed_NoSpaceForNewItem;
             return R;
         }
 

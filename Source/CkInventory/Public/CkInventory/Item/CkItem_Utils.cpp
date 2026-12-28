@@ -2,10 +2,13 @@
 
 #include "CkInventory/Item/CkItem_Definition.h"
 #include "CkInventory/ItemTrait/CkItemTrait.h"
+#include "CkInventory/ItemTrait/Dimensions/CkItemTrait_Dimensions.h"
 
 #include "CkCore/Ensure/CkEnsure.h"
 
+#include "CkEcs/EntityLifetime/CkEntityLifetime_Utils.h"
 #include "CkEcs/Net/EntityReplicationDriver/CkEntityReplicationDriver_Utils.h"
+#include "CkGrid/2dGridSystem/Grid/Ck2dGridSystem_Fragment.h"
 
 #include "CkInventory/CkInventory_Log.h"
 #include "CkInventory/Inventory/CkInventory_Fragment.h"
@@ -34,11 +37,11 @@ auto
     return Cast(InHandle);
 }
 
-auto
-    UCk_Utils_Item_UE::
-    Create(
+static auto
+    DoCreateItem(
         FCk_Handle& InOwnerEntity,
-        const UCk_InventoryItem_Definition* InDefinition)
+        const UCk_InventoryItem_Definition* InDefinition,
+        bool InReserveFootprint)
     -> FCk_Handle_Item
 {
     CK_ENSURE_IF_NOT(ck::IsValid(InOwnerEntity), TEXT("Create: Invalid owner entity"))
@@ -50,11 +53,58 @@ auto
     auto ConstructionInfo = FCk_EntityReplicationDriver_Spec(InDefinition->GetClass());
     ConstructionInfo.Set_ConstructionScriptArchetype(InDefinition);
 
-    auto ItemEntity = UCk_Utils_EntityReplicationDriver_UE::Request_BuildAndReplicate(
-        InOwnerEntity,
-        ConstructionInfo);
+    if (NOT InReserveFootprint || NOT InDefinition->Has_ItemTrait<UCk_ItemTrait_Dimensions>())
+    {
+        auto ItemEntity = UCk_Utils_EntityReplicationDriver_UE::Request_BuildAndReplicate(InOwnerEntity, ConstructionInfo);
+        return UCk_Utils_Item_UE::Cast(ItemEntity);
+    }
 
-    return Cast(ItemEntity);
+    // Transform observers and earlier traits may create other grids synchronously. Acquire the
+    // actual slot here, then carry it across those calls on the item being constructed.
+    auto Admission = ck::FEcsWorld::ECreateResult::InvalidState;
+    auto CellWorld = ck::FEcsWorld::TryCreate(Admission);
+    if (NOT CellWorld)
+    {
+        ck::inventory::Display(TEXT("Item creation could not allocate a cell registry for [{}]"), InDefinition->GetFName());
+        return {};
+    }
+
+    auto ItemEntity = UCk_Utils_EntityReplicationDriver_UE::Request_TryBuildAndReplicate(
+        InOwnerEntity, ConstructionInfo, [&CellWorld](FCk_Handle InNewItem)
+        {
+            InNewItem.Add<ck::FFragment_2dGridSystem_ReservedCellWorld>()._World = MoveTemp(CellWorld);
+        });
+
+    if (ck::Is_NOT_Valid(ItemEntity))
+    { return {}; }
+
+    if (ItemEntity.Try_Remove<ck::FFragment_2dGridSystem_ReservedCellWorld>())
+    {
+        // An overridden construction script did not consume the reservation.
+        UCk_Utils_EntityLifetime_UE::Request_DestroyEntity(ItemEntity);
+        return {};
+    }
+    return UCk_Utils_Item_UE::Cast(ItemEntity);
+}
+
+auto
+    UCk_Utils_Item_UE::
+    Create(
+        FCk_Handle& InOwnerEntity,
+        const UCk_InventoryItem_Definition* InDefinition)
+    -> FCk_Handle_Item
+{
+    return DoCreateItem(InOwnerEntity, InDefinition, false);
+}
+
+auto
+    UCk_Utils_Item_UE::
+    TryCreateForInventory(
+        FCk_Handle& InOwnerEntity,
+        const UCk_InventoryItem_Definition* InDefinition)
+    -> FCk_Handle_Item
+{
+    return DoCreateItem(InOwnerEntity, InDefinition, true);
 }
 
 // --------------------------------------------------------------------------------------------------------------------

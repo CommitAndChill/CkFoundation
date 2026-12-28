@@ -34,9 +34,16 @@ auto
 {
     const auto InParams = InHandle.Get<ck::FFragment_2dGridSystem_Params>();
 
+    auto CellWorld = TUniquePtr<ck::FEcsWorld>{};
+    if (InHandle.Has<ck::FFragment_2dGridSystem_ReservedCellWorld>())
+    {
+        CellWorld = MoveTemp(InHandle.Get<ck::FFragment_2dGridSystem_ReservedCellWorld>()._World);
+        InHandle.Remove<ck::FFragment_2dGridSystem_ReservedCellWorld>();
+    }
+
     auto PivotSceneNode = UCk_Utils_SceneNode_UE::Create(InHandle, InParams.Get_Pivot());
     UCk_Utils_Handle_UE::Set_DebugName(PivotSceneNode, TEXT("GridPivot"));
-    InHandle.Add<ck::FFragment_2dGridSystem>(PivotSceneNode);
+    InHandle.Add<ck::FFragment_2dGridSystem>(PivotSceneNode, MoveTemp(CellWorld));
     auto GridEntity = UCk_Utils_2dGridSystem_UE::Cast(InHandle);
 
     const auto& Dimensions = InParams.Get_Dimensions();

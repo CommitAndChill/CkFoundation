@@ -33,6 +33,13 @@ namespace ck
 
     // --------------------------------------------------------------------------------------------------------------------
 
+    // An owner that must guarantee capacity before construction can supply its private world
+    // on this exact entity. A nested construction cannot take another entity's reservation.
+    struct FFragment_2dGridSystem_ReservedCellWorld
+    {
+        TUniquePtr<FEcsWorld> _World;
+    };
+
     struct CKGRID_API FFragment_2dGridSystem
     {
     public:
@@ -40,12 +47,9 @@ namespace ck
 
     public:
         FFragment_2dGridSystem();
-        explicit FFragment_2dGridSystem(FCk_Handle_SceneNode InPivot);
+        explicit FFragment_2dGridSystem(FCk_Handle_SceneNode InPivot, TUniquePtr<FEcsWorld> InCellWorld = {});
 
-        // Heap-owned because FEcsWorld is non-copyable / non-movable. Allocated
-        // in the parametrized ctor so each grid entity gets its own private
-        // entt registry (matches pre-generational-handle-migration behaviour
-        // where FCk_Registry's default ctor auto-allocated).
+        // Each grid owns a private registry. FEcsWorld is neither copyable nor movable.
         FFragment_2dGridSystem(FFragment_2dGridSystem&&) = default;
         FFragment_2dGridSystem& operator=(FFragment_2dGridSystem&&) = default;
         FFragment_2dGridSystem(const FFragment_2dGridSystem&) = delete;

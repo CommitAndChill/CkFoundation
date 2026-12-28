@@ -39,6 +39,13 @@ public:
         UPARAM(ref) FCk_Handle& InOwnerEntity,
         const UCk_InventoryItem_Definition* InDefinition);
 
+    // Inventory operations can reject a new entry before construction if its footprint cannot
+    // obtain a private registry. Existing item creation and reconstruction use their usual path.
+    static auto
+    TryCreateForInventory(
+        FCk_Handle& InOwnerEntity,
+        const UCk_InventoryItem_Definition* InDefinition) -> FCk_Handle_Item;
+
     UFUNCTION(BlueprintCallable,
               Category = "Ck|Utils|Item",
               DisplayName = "[Ck][Item] Get Or Create Transient Item Definition")

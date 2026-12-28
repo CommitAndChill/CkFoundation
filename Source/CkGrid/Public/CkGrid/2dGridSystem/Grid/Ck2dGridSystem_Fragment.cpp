@@ -6,8 +6,8 @@
 
 ck::FFragment_2dGridSystem::FFragment_2dGridSystem() = default;
 
-ck::FFragment_2dGridSystem::FFragment_2dGridSystem(FCk_Handle_SceneNode InPivot)
-	: _CellEcsWorld(MakeUnique<ck::FEcsWorld>())
+ck::FFragment_2dGridSystem::FFragment_2dGridSystem(FCk_Handle_SceneNode InPivot, TUniquePtr<FEcsWorld> InCellWorld)
+	: _CellEcsWorld(InCellWorld ? MoveTemp(InCellWorld) : MakeUnique<FEcsWorld>())
 	, _Pivot(InPivot)
 {
 }
