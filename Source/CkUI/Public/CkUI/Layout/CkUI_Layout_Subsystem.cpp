@@ -13,8 +13,10 @@
 
 #include <Blueprint/UserWidget.h>
 #include <Engine/AssetManager.h>
+#include <Engine/LocalPlayer.h>
 #include <Engine/StreamableManager.h>
 #include <GameFramework/PlayerController.h>
+#include <UObject/StrongObjectPtr.h>
 
 // --------------------------------------------------------------------------------------------------------------------
 
@@ -52,9 +54,9 @@ auto
     if (Has_Layout())
     { return; }
 
-    DoCreateLayout(InConfigAsset);
-    DoLoadAndPushStartingWidgets(InConfigAsset);
-    DoLoadAndRegisterHUDElements(InConfigAsset);
+    // Synchronous widget and layout notifications may also release the caller's reference.
+    const TStrongObjectPtr<UCk_UI_LayoutConfigAsset_UE> Config{InConfigAsset};
+    DoCreateLayout(Config.Get());
 }
 
 auto
@@ -303,9 +305,44 @@ auto
         TEXT("Failed to create Primary Game Layout widget"))
     { return; }
 
+    const auto Created = TWeakObjectPtr<UCk_UI_PrimaryGameLayout_UE>{_Layout.Get()};
     _Layout->InitializeFromConfig(InConfigAsset);
+    if (NOT IsCurrentLayout(Created))
+    { return; }
+
     _Layout->AddToPlayerScreen(InConfigAsset->Get_LayoutZOrder());
+    if (NOT IsCurrentLayout(Created))
+    { return; }
+
     DoBindLayoutEvents();
+    DoLoadAndPushStartingWidgets(InConfigAsset);
+
+    // Empty or already-loaded layouts can notify listeners synchronously.
+    if (IsCurrentLayout(Created))
+    { DoLoadAndRegisterHUDElements(InConfigAsset); }
+}
+
+auto
+    UCk_UI_Layout_Subsystem_UE::
+    IsCurrentLayout(
+        const TWeakObjectPtr<UCk_UI_PrimaryGameLayout_UE>& InLayout) const
+    -> bool
+{
+    return InLayout.IsValid() && InLayout.Get() == _Layout.Get();
+}
+
+auto
+    UCk_UI_Layout_Subsystem_UE::
+    DoNotifyLayoutCreated(
+        const TWeakObjectPtr<UCk_UI_PrimaryGameLayout_UE>& InLayout)
+    -> void
+{
+    if (NOT IsCurrentLayout(InLayout))
+    { return; }
+
+    OnLayoutCreated.Broadcast();
+    if (IsCurrentLayout(InLayout))
+    { OnLayoutCreated_BP.Broadcast(); }
 }
 
 auto
@@ -356,13 +393,7 @@ auto
         UCk_UI_LayoutConfigAsset_UE* InConfigAsset)
     -> void
 {
-    if (ck::Is_NOT_Valid(InConfigAsset))
-    {
-        OnLayoutCreated.Broadcast();
-        OnLayoutCreated_BP.Broadcast();
-        return;
-    }
-
+    const auto Target = TWeakObjectPtr<UCk_UI_PrimaryGameLayout_UE>{_Layout.Get()};
     TArray<FSoftObjectPath> PathsToLoad;
 
     ck::algo::ForEach(InConfigAsset->Get_LayerConfigs(), [&PathsToLoad](const FCk_UI_LayerConfig& InConfig)
@@ -376,8 +407,7 @@ auto
 
     if (PathsToLoad.IsEmpty())
     {
-        OnLayoutCreated.Broadcast();
-        OnLayoutCreated_BP.Broadcast();
+        DoNotifyLayoutCreated(Target);
         return;
     }
 
@@ -385,27 +415,31 @@ auto
     auto SuspendHandle = UCk_Utils_UI_UE::SuspendInput(LocalPlayer, TEXT("LoadStartingWidgets"));
     auto& StreamableManager = UAssetManager::GetStreamableManager();
 
+    // The HUD releases its config load handle before these secondary loads complete.
+    // The streamable manager retains the requested classes, not their source asset.
     StreamableManager.RequestAsyncLoad(
         PathsToLoad,
         FStreamableDelegate::CreateWeakLambda(this,
-            [this, InConfigAsset, SuspendHandle]() mutable
+            [this, Target, Config = TStrongObjectPtr<UCk_UI_LayoutConfigAsset_UE>{InConfigAsset}, SuspendHandle]() mutable
         {
             SuspendHandle.Resume();
 
-            if (ck::Is_NOT_Valid(_Layout))
+            if (NOT IsCurrentLayout(Target) || ck::Is_NOT_Valid(Config.Get()))
             { return; }
 
-            ck::algo::ForEach(InConfigAsset->Get_LayerConfigs(), [this](const FCk_UI_LayerConfig& InConfig)
+            for (const auto& Layer : Config->Get_LayerConfigs())
             {
-                ck::algo::ForEachIsValid(InConfig.Get_StartingWidgetClasses(),
-                    [this, &InConfig](const TSoftClassPtr<UCommonActivatableWidget>& InWidgetClass)
+                for (const auto& WidgetClass : Layer.Get_StartingWidgetClasses())
                 {
-                    _Layout->PushWidgetToLayer(InConfig.Get_LayerTag(), InWidgetClass.Get());
-                });
-            });
+                    if (NOT IsCurrentLayout(Target))
+                    { return; }
 
-            OnLayoutCreated.Broadcast();
-            OnLayoutCreated_BP.Broadcast();
+                    if (auto* Loaded = WidgetClass.Get(); ck::IsValid(Loaded))
+                    { Target->PushWidgetToLayer(Layer.Get_LayerTag(), Loaded); }
+                }
+            }
+
+            DoNotifyLayoutCreated(Target);
         }));
 }
 
@@ -439,37 +473,43 @@ auto
     const auto* LocalPlayer = GetLocalPlayer();
     auto SuspendHandle = UCk_Utils_UI_UE::SuspendInput(LocalPlayer, TEXT("LoadHUDElements"));
     auto& StreamableManager = UAssetManager::GetStreamableManager();
+    const auto Target = TWeakObjectPtr<UCk_UI_PrimaryGameLayout_UE>{_Layout.Get()};
 
     StreamableManager.RequestAsyncLoad(
         PathsToLoad,
         FStreamableDelegate::CreateWeakLambda(this,
-            [this, InConfigAsset, SuspendHandle]() mutable
+            [this, Target, Config = TStrongObjectPtr<UCk_UI_LayoutConfigAsset_UE>{InConfigAsset}, SuspendHandle]() mutable
         {
             SuspendHandle.Resume();
 
-            auto* ExtensionSubsystem = GetLocalPlayer()->GetSubsystem<UCk_UI_Extension_Subsystem_UE>();
+            if (NOT IsCurrentLayout(Target) || ck::Is_NOT_Valid(Config.Get()))
+            { return; }
 
+            auto* Player = GetLocalPlayer();
+            if (ck::Is_NOT_Valid(Player))
+            { return; }
+
+            auto* ExtensionSubsystem = Player->GetSubsystem<UCk_UI_Extension_Subsystem_UE>();
             if (ck::Is_NOT_Valid(ExtensionSubsystem))
             { return; }
 
-            ck::algo::ForEach(InConfigAsset->Get_HUDElements(),
-                [this, ExtensionSubsystem](const FCk_UI_HUDElementEntry& InEntry)
+            for (const auto& Entry : Config->Get_HUDElements())
             {
-                const auto LoadedClass = InEntry.Get_WidgetClass().Get();
-
+                const auto LoadedClass = Entry.Get_WidgetClass().Get();
                 if (ck::Is_NOT_Valid(LoadedClass))
-                { return; }
+                { continue; }
 
-                const auto& Handle = ExtensionSubsystem->RegisterExtension(
-                    InEntry.Get_SlotTag(),
-                    LoadedClass,
-                    InEntry.Get_Priority());
+                auto Handle = ExtensionSubsystem->RegisterExtension(Entry.Get_SlotTag(), LoadedClass, Entry.Get_Priority());
+                // Registration can itself invoke extension points that replace the layout.
+                if (NOT IsCurrentLayout(Target))
+                {
+                    Handle.Unregister();
+                    return;
+                }
 
                 if (ck::IsValid(Handle))
-                {
-                    _HUDElementHandles.Add(Handle);
-                }
-            });
+                { _HUDElementHandles.Add(Handle); }
+            }
         }));
 }
 

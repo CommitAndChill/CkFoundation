@@ -181,6 +181,8 @@ public:
 
 private:
     auto DoCreateLayout(UCk_UI_LayoutConfigAsset_UE* InConfigAsset) -> void;
+    auto IsCurrentLayout(const TWeakObjectPtr<UCk_UI_PrimaryGameLayout_UE>& InLayout) const -> bool;
+    auto DoNotifyLayoutCreated(const TWeakObjectPtr<UCk_UI_PrimaryGameLayout_UE>& InLayout) -> void;
     auto DoDestroyLayout() -> void;
     auto DoBindLayoutEvents() -> void;
     auto DoUnbindLayoutEvents() -> void;
