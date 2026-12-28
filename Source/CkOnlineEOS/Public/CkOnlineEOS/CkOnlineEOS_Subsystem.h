@@ -48,5 +48,8 @@ public:
     FCk_Delegate_OnlineEOS_LoginStatusChanged OnLoginStatusChanged;
 
 private:
+#if WITH_DEV_AUTOMATION_TESTS
+    friend class FCkOnlineEOSDeferredSessionTest;
+#endif
     TSharedPtr<FCk_OnlineEOS_State> _State;
 };

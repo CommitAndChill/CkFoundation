@@ -538,6 +538,143 @@ auto
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
+#include "Online/AuthCommon.h"
+#include "Online/OnlineServicesCommon.h"
+#include "Online/SessionsCommon.h"
+
+namespace ck_online_eos_test
+{
+    class FAuth final : public FAuthCommon
+    {
+    public:
+        using FAuthCommon::FAuthCommon;
+        using FAuthCommon::IsLoggedIn;
+
+        auto IsLoggedIn(const FAccountId& InAccount) const -> bool override
+        { return InAccount.IsValid(); }
+
+        auto GetAccountInfoRegistry() const -> const FAccountInfoRegistry& override
+        { return Accounts; }
+
+    private:
+        FAccountInfoRegistry Accounts;
+    };
+
+    // Keep actual online handles and callbacks. Only the timing and outcome of the provider are controlled here.
+    class FSessions final : public FSessionsCommon
+    {
+    public:
+        using FSessionsCommon::FSessionsCommon;
+
+        auto CreateSession(FCreateSession::Params&& InParams) -> TOnlineAsyncOpHandle<FCreateSession> override
+        {
+            ++Creates;
+            Create = MakeShared<TOnlineAsyncOp<FCreateSession>>(Services, MoveTemp(InParams));
+            return Create->GetHandle();
+        }
+
+        auto LeaveSession(FLeaveSession::Params&& InParams) -> TOnlineAsyncOpHandle<FLeaveSession> override
+        {
+            ++Leaves;
+            Leave = MakeShared<TOnlineAsyncOp<FLeaveSession>>(Services, MoveTemp(InParams));
+            return Leave->GetHandle();
+        }
+
+        int32 Creates = 0;
+        int32 Leaves = 0;
+        TSharedPtr<TOnlineAsyncOp<FCreateSession>> Create;
+        TSharedPtr<TOnlineAsyncOp<FLeaveSession>> Leave;
+    };
+
+    class FServices final : public FOnlineServicesCommon
+    {
+    public:
+        FServices() : FOnlineServicesCommon(TEXT("CkSessionTest"), NAME_None, NAME_None) {}
+
+        auto GetServicesProvider() const -> EOnlineServices override
+        { return EOnlineServices::Epic; }
+
+        auto GetAuthInterface() -> IAuthPtr override
+        {
+            if (NOT Auth.IsValid()) { Auth = MakeUnique<FAuth>(*this); }
+            return IAuthPtr(AsShared(), Auth.Get());
+        }
+
+        auto GetSessionsInterface() -> ISessionsPtr override
+        {
+            if (NOT Sessions.IsValid()) { Sessions = MakeUnique<FSessions>(*this); }
+            return ISessionsPtr(AsShared(), Sessions.Get());
+        }
+
+        TUniquePtr<FAuth> Auth;
+        TUniquePtr<FSessions> Sessions;
+    };
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCkOnlineEOSDeferredSessionTest,
+    "Ck.OnlineEOS.DeferredSessionCleanup", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCkOnlineEOSDeferredSessionTest::RunTest(const FString&)
+{
+    auto Provider = MakeShared<ck_online_eos_test::FServices>();
+    auto* Subsystem = NewObject<UCk_OnlineEOS_Subsystem_UE>(NewObject<UGameInstance>());
+    auto State = MakeShared<FCk_OnlineEOS_State>();
+    State->Owner = Subsystem;
+    State->Services = Provider;
+    State->AccountId = FAccountId{EOnlineServices::Epic, 1};
+    Subsystem->_State = State;
+    const auto Name = FName{TEXT("GameSession")};
+
+    Subsystem->Request_CreateSession(Name, 4, {});
+    if (NOT TestTrue(TEXT("Request reaches the provider"), Provider->Sessions.IsValid() && Provider->Sessions->Create.IsValid()))
+    { return false; }
+
+    auto& Native = *Provider->Sessions;
+    Subsystem->Request_DestroySession(Name, {});
+    Subsystem->Request_DestroySession(Name, {});
+    Subsystem->Request_CreateSession(Name, 4, {});
+    TestEqual(TEXT("A cancelled create still reserves its name"), Native.Creates, 1);
+    TestEqual(TEXT("Disconnect waits for the create outcome"), Native.Leaves, 0);
+    Native.Create->SetResult({});
+    if (NOT TestTrue(TEXT("Successful cancelled create starts cleanup"), Native.Leave.IsValid()))
+    { return false; }
+    TestTrue(TEXT("Cleanup targets the original account and session"), Native.Leave->GetParams().bDestroySession &&
+        Native.Leave->GetParams().SessionName == Name && Native.Leave->GetParams().LocalAccountId == State->AccountId);
+    Subsystem->Request_DestroySession(Name, {});
+    Subsystem->Request_CreateSession(Name, 4, {});
+    TestEqual(TEXT("Only one destroy can be in flight"), Native.Leaves, 1);
+    TestEqual(TEXT("Pending destroy prevents replacement"), Native.Creates, 1);
+    TestTrue(TEXT("Cancelled success never publishes an address"), Subsystem->Get_ResolvedConnectString(Name).IsEmpty());
+    Native.Leave->SetResult({});
+    TestFalse(TEXT("Successful cleanup releases the reservation"), State->Sessions.Contains(Name));
+
+    Subsystem->Request_CreateSession(Name, 4, {});
+    TestEqual(TEXT("Replacement can now start"), Native.Creates, 2);
+    Subsystem->Request_DestroySession(Name, {});
+    Native.Create->SetError(Errors::InvalidState());
+    TestEqual(TEXT("Failed create has no session to destroy"), Native.Leaves, 1);
+    TestFalse(TEXT("Failed create releases the reservation"), State->Sessions.Contains(Name));
+
+    Subsystem->Request_CreateSession(Name, 4, {});
+    Native.Create->SetResult({});
+    const auto* Active = State->Sessions.Find(Name);
+    TestTrue(TEXT("Live create becomes ready"), Active != nullptr && Active->Phase == ESessionPhase::Ready && NOT Active->Cancelled);
+    Subsystem->Request_DestroySession(Name, {});
+    Native.Leave->SetError(Errors::InvalidState());
+    TestTrue(TEXT("Failed cleanup keeps the name reserved"), State->Sessions.Contains(Name));
+    Subsystem->Request_DestroySession(Name, {});
+    TestEqual(TEXT("An explicit retry starts one new destroy"), Native.Leaves, 3);
+    Native.Leave->SetResult({});
+
+    Subsystem->Request_CreateSession(Name, 4, {});
+    Subsystem->Deinitialize();
+    TestEqual(TEXT("Shutdown waits for the in-flight create"), Native.Leaves, 3);
+    Native.Create->SetResult({});
+    TestEqual(TEXT("Late success after subsystem shutdown still cleans up once"), Native.Leaves, 4);
+    Native.Leave->SetResult({});
+    TestTrue(TEXT("Inactive owner finishes without a stranded session"), NOT State->Active && State->Sessions.IsEmpty());
+    return true;
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCkOnlineEOSDefaultStateTest,
     "Ck.OnlineEOS.DefaultStateRejectsOperations", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
