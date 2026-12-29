@@ -16,9 +16,8 @@
 #include <Animation/AnimInstance.h>
 #include <Animation/AnimMontage.h>
 #include <Components/SkeletalMeshComponent.h>
-#include <GameFramework/PlayerState.h>
+#include <GameFramework/GameStateBase.h>
 #include <Engine/World.h>
-#include <GameFramework/PlayerController.h>
 
 CK_REGISTER_PROCESSOR(ck::FProcessor_MontagePlayer_HandleRequests);
 CK_REGISTER_PROCESSOR(ck::FProcessor_MontagePlayer_CancelPendingRequests);
@@ -81,22 +80,24 @@ namespace ck
         return FCk_WorldTime{World}.Get_Time();
     }
 
+    // The server-time estimate already trails by the trip the state took, so ping is not subtracted.
     static auto
-        Get_HalfRtt(
-            UWorld* InWorld) -> FCk_Time
+        Get_ElapsedOnAuthority(
+            const FCk_Handle& InHandle,
+            const FCk_Time& InServerStartTime) -> FCk_Time
     {
-        if (ck::Is_NOT_Valid(InWorld))
+        const auto* World = UCk_Utils_EntityLifetime_UE::Get_WorldForEntity(InHandle);
+        if (ck::Is_NOT_Valid(World))
         { return FCk_Time::ZeroSecond(); }
 
-        const auto* PC = InWorld->GetFirstPlayerController();
-        if (ck::Is_NOT_Valid(PC))
-        { return FCk_Time::ZeroSecond(); }
+        const auto* GameState = World->GetGameState();
+        if (ck::Is_NOT_Valid(GameState))
+        {
+            ck::animation::Log(TEXT("MontagePlayer [{}]: no GameState to read the authority's clock from; playing from the start"), InHandle);
+            return FCk_Time::ZeroSecond();
+        }
 
-        const auto* PS = PC->GetPlayerState<APlayerState>();
-        if (ck::Is_NOT_Valid(PS))
-        { return FCk_Time::ZeroSecond(); }
-
-        return FCk_Time{static_cast<double>(PS->ExactPing) / 1000.0 / 2.0};
+        return FCk_Time{GameState->GetServerWorldTimeSeconds()} - InServerStartTime;
     }
 
     // --------------------------------------------------------------------------------------------------------------------
@@ -272,12 +273,9 @@ namespace ck
         auto CatchUpRate = 1.0f;
         auto BurnCatchUp = false;
 
-        if (FromReplication)
+        if (InRequest.Get_CatchUpToAuthority())
         {
-            auto* World = UCk_Utils_EntityLifetime_UE::Get_WorldForEntity(InHandle);
-            const auto Now = Get_NowFor(InHandle);
-            const auto HalfRtt = Get_HalfRtt(World);
-            const auto Elapsed = (Now - NewState.Get_ServerStartTime()) - HalfRtt;
+            const auto Elapsed = Get_ElapsedOnAuthority(InHandle, NewState.Get_ServerStartTime());
             const auto MontageLength = FCk_Time{static_cast<double>(Montage->GetPlayLength())};
 
             if (Elapsed >= MontageLength)
@@ -289,7 +287,7 @@ namespace ck
                 InMontagePlayer._State.Set_Kind(ECk_MontagePlayer_StateKind::Stop);
                 InMontagePlayer._ActiveMontage = nullptr;
                 InMontagePlayer._CatchUpRemaining = FCk_Time::ZeroSecond();
-                InHandle.Remove<FTag_MontagePlayer_HasActiveMontage>();
+                InHandle.Try_Remove<FTag_MontagePlayer_HasActiveMontage>();
                 return ECk_Request_OperationResult::Succeeded;
             }
 
@@ -315,7 +313,7 @@ namespace ck
                 InHandle, ck::MakePayload(InHandle, NewState, ECk_MontagePlayer_FinishReason::Failed_SlotMismatch));
             InMontagePlayer._ActiveMontage = nullptr;
             InMontagePlayer._CatchUpRemaining = FCk_Time::ZeroSecond();
-            InHandle.Remove<FTag_MontagePlayer_HasActiveMontage>();
+            InHandle.Try_Remove<FTag_MontagePlayer_HasActiveMontage>();
             return ECk_Request_OperationResult::Failed;
         }
 

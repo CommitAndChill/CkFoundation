@@ -210,6 +210,9 @@ private:
     FCk_Time _AuthoritativeServerStartTime;
     bool _FromReplication = false;
 
+    // The montage was already running when this machine learned of it, so playback starts where the authority is.
+    bool _CatchUpToAuthority = false;
+
     // Set by Request_Play when the montage was authored but not resident at enqueue: the
     // montage-dependent pre-flight could not run there, so the drain re-runs it once resolved.
     bool _PreflightDeferred = false;
@@ -228,6 +231,7 @@ public:
     CK_PROPERTY(_AuthoritativePlayInstanceId);
     CK_PROPERTY(_AuthoritativeServerStartTime);
     CK_PROPERTY(_FromReplication);
+    CK_PROPERTY(_CatchUpToAuthority);
     CK_PROPERTY(_PreflightDeferred);
 
 public:
