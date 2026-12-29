@@ -65,6 +65,14 @@ re-added there without clean-build evidence.
 builds the payload through the registered `Produce` handler; the two are byte-identical by construction, so
 do not re-inline the payload build.
 
+A replicated play seen live starts at its `_StartPosition`; no clock is compared, so drift, a server hitch or ping
+cannot cut it. Only a play that was already running when this machine learned of it catches up, against
+`GetServerWorldTimeSeconds()`: the first applied state (late join, load, relevancy re-entry, or a play inside the
+entity's first replication window) or a re-dispatch of the same play id. That estimate is an average and can trail for
+some seconds after a server hitch, so a first-applied play can still be cut then. The catch-up measures against the
+montage's length alone, so a late joiner does not see a montage that loops by section, or one paused for longer than
+its length.
+
 ## Soft asset refs (fragment-GC sweep)
 
 UE GC never walks the EnTT registry, so a fragment-held `TObjectPtr<UAsset>` roots nothing. This module's
