@@ -231,7 +231,8 @@ private:
     DoDispatchReplicatedState(
         FCk_Handle_MontagePlayer& InHandle,
         const FCk_MontagePlayer_State& InState,
-        bool InIsOnAdd) -> void;
+        bool InIsOnAdd,
+        bool InCatchUpToAuthority) -> void;
 };
 
 // --------------------------------------------------------------------------------------------------------------------

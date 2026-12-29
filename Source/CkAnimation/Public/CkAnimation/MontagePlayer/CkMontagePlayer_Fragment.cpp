@@ -20,9 +20,13 @@ static struct FMontagePlayerRepHandlerRegistrar
             if (ck::Is_NOT_Valid(Handle))
             { return ECk_Persistence_ApplyResult::NotReady; }
 
+            const auto& NewState = New.Get<FCk_RepData_MontagePlayer>().Value;
             const auto IsFirstApplication = NOT Old.IsSet();
+            // A play id this machine has not applied yet, on top of one it has, was seen live and plays from its start.
+            const auto CatchUpToAuthority = IsFirstApplication ||
+                Old.GetValue().Get<FCk_RepData_MontagePlayer>().Value.Get_PlayInstanceId() == NewState.Get_PlayInstanceId();
             UCk_Utils_MontagePlayer_UE::DoDispatchReplicatedState(
-                Handle, New.Get<FCk_RepData_MontagePlayer>().Value, IsFirstApplication);
+                Handle, NewState, IsFirstApplication, CatchUpToAuthority);
             return ECk_Persistence_ApplyResult::Applied;
         };
 

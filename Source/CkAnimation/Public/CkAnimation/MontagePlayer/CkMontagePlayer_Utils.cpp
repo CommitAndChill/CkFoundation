@@ -343,7 +343,8 @@ auto
     DoDispatchReplicatedState(
         FCk_Handle_MontagePlayer& InHandle,
         const FCk_MontagePlayer_State& InState,
-        bool InIsOnAdd)
+        bool InIsOnAdd,
+        bool InCatchUpToAuthority)
     -> void
 {
     auto& Requests = InHandle.AddOrGet<ck::FFragment_MontagePlayer_Requests>();
@@ -359,7 +360,8 @@ auto
             .Set_BlendOutTime(InState.Get_BlendOutTime())
             .Set_AuthoritativePlayInstanceId(InState.Get_PlayInstanceId())
             .Set_AuthoritativeServerStartTime(InState.Get_ServerStartTime())
-            .Set_FromReplication(true);
+            .Set_FromReplication(true)
+            .Set_CatchUpToAuthority(InCatchUpToAuthority);
 
         // This path enqueues straight onto the queue instead of going through Request_Play, so it has to kick its
         // own batch. The state's montage is a soft ref that roots nothing, and with no batch the drain resolves it
