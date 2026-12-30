@@ -650,6 +650,9 @@ as comments in `Subsystem/CkSnapshot_Subsystem.cpp`:
   row still to be spawned or built waits, at most `kLoad_RelaySpreadWaitTicks` rebuild ticks (below the stall count, so
   the wait cannot orphan a row), then spreads over the ready ones with a Warning. One Display line per group reports the
   result. Player-owned groups are not spread.
+- **Removed level roots are tracked per WORLD, on a subsystem that outlives worlds.** A level-placed key comes from the
+  level package and actor name, so every new copy of a map has the same keys. `DoReset_SaveKeySuppressionForWorld`
+  empties the removal list as each world begins play, then fills it from the save only for the world a load travelled to.
 - **The rebuild ESCALATES to full-scope ticks instead of orphaning at kernel stall.** A row can legitimately depend
   on work the kernel cannot run: a multi-stage construction (EntityScript `Continue`) is finished by a GAME
   processor (`GatedDuringLoad` — the load policy is framework-kernel-only by design), and the identity it stamps on
