@@ -701,11 +701,6 @@ void
         InDelegate.ExecuteIfBound(MakeFailureReport(ECk_SnapshotResult::Failed_Corrupt, &_V3Header));
         return;
     }
-    _SuppressedSaveKeys.Reset();
-    for (const auto& Key : _V3Header.Get_SuppressedSaveKeys())
-    { _SuppressedSaveKeys.Add(Key); }
-    _PendingSaveKeyRetirements.Reset();
-    _SuppressedSaveKeyDestroyQueued.Reset();
 
     // ---- Latch the load (spans real frames + a level reload from here) -------------------------------------
     _LoadInProgress      = true;
@@ -3253,6 +3248,22 @@ auto
 
 auto
     UCk_Snapshot_Subsystem_UE::
+    DoReset_SaveKeySuppressionForWorld(
+        const UWorld& InWorld)
+    -> void
+{
+    _SuppressedSaveKeys.Reset();
+    _PendingSaveKeyRetirements.Reset();
+    _SuppressedSaveKeyDestroyQueued.Reset();
+
+    if (_LoadInProgress && DoIs_WorldOwnedByThisLoad(InWorld))
+    { _SuppressedSaveKeys.Append(_V3Header.Get_SuppressedSaveKeys()); }
+}
+
+// --------------------------------------------------------------------------------------------------------------------
+
+auto
+    UCk_Snapshot_Subsystem_UE::
     DoGet_ShouldHoldWorldAtBoot(
         UWorld& InWorld)
     -> ECk_EcsWorld_LoadHold
@@ -3262,6 +3273,7 @@ auto
     // arm a hold on the NEXT map change. See DoConsume_LoadEpochOption; InWorld.URL is untouched and is still
     // what the reads below and the client-arm gate look at.
     DoConsume_LoadEpochOption(InWorld);
+    DoReset_SaveKeySuppressionForWorld(InWorld);
 
     // The AUTHORITY's own post-travel world. Held from its first frame — the frame every level actor's BeginPlay
     // and every entity-script construction runs in — because the loader's own next opportunity is a full world

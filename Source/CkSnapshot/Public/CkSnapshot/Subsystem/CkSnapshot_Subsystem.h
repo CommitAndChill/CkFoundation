@@ -398,6 +398,10 @@ private:
     // transition map, whose package name differs.
     auto DoIs_WorldOwnedByThisLoad(const UWorld& InWorld) const -> bool;
     auto DoIs_NewWorldReady() const -> bool;             // the above AND HasBegunPlay
+
+    // Level-placed keys repeat in every copy of a map, so removals belong to one world, not to the GameInstance.
+    auto DoReset_SaveKeySuppressionForWorld(const UWorld& InWorld) -> void;
+
     auto DoTick_Load(float InDeltaSeconds) -> bool;      // FTSTicker callback; advances the machine
     auto DoFinish_Load(const FCk_Snapshot_LoadReport& InReport) -> void; // clear flag, fire delegate/signal, reset
 
