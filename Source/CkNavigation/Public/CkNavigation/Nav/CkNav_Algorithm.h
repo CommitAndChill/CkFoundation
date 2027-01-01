@@ -43,6 +43,14 @@ struct CKNAVIGATION_API FCk_Nav_Algorithm
         float                     InAgentRadius,
         FCk_Nav_PathResult&       OutResult) -> void;
 
+    // Detour takes a start that lies numerically outside its polygon from the polygon's edge, which
+    // follows the coarse nav geometry instead of the detailed surface the start was projected onto.
+    // Puts waypoint zero back at InSurfaceStart's height when it is that same point in X/Y, so the
+    // first leg never leads straight up or down. Returns the height added.
+    static auto AlignStartHeight(
+        FCk_Nav_PathResult& InOutResult,
+        const FVector&      InSurfaceStart) -> double;
+
     // The external path-provider seam: installs an externally-computed polyline (e.g. a
     // CkPathNetwork corridor) exactly as if FindPathSync had produced it. A provider that only
     // reached the closest reachable point installs as Partial, so the consumer's existing partial
