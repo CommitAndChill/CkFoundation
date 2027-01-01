@@ -344,7 +344,7 @@ this tier exists to make unnecessary.
 
 `FFragment_CrowdAgent_PathFollow` also carries `_CurrentSegmentStart` — the world-space start of the
 current path segment. Steering's plane-crossing waypoint retirement needs the *incoming* segment
-direction, and CkNavigation's `ExtractWaypoints` strips the path's start point, so `Waypoints[-1]`
+direction, and nothing precedes `Waypoints[0]` (usually the path's own start), so `Waypoints[-1]`
 does not exist for the first segment. Captured at both path-install sites. Mirrors
 `UPathFollowingComponent`'s `MoveSegmentDirection` (`PathFollowingComponent.cpp:954`).
 
