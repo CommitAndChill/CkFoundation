@@ -384,8 +384,8 @@ private:
     UPROPERTY()
     int32 _ActiveMoveCorrelationId = 0;
 
-    // World-space start of the CURRENT path segment. CkNavigation's ExtractWaypoints strips the
-    // path's start point, so the first segment's incoming direction — which Steering's
+    // World-space start of the CURRENT path segment. Nothing precedes Waypoints[0] (usually the
+    // path's own start), so the first segment's incoming direction — which Steering's
     // plane-crossing retirement needs — cannot be recovered from the waypoint array alone.
     UPROPERTY()
     FVector _CurrentSegmentStart = FVector::ZeroVector;

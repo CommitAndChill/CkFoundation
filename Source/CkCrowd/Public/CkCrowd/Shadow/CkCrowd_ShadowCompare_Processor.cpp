@@ -35,14 +35,12 @@ namespace ck_crowd_shadow_compare_processor
             || InStatus == ECk_Nav_PathStatus::Failed;
     }
 
-    // A waypoint sitting on the agent is the plan's own start point, not a corner of the route.
-    // GroundNav keeps it and CkNavigation strips it, so it has to be recognised rather than counted.
+    // A waypoint sitting on the agent is the plan's own start point, not a corner of the route, so it
+    // has to be recognised rather than counted.
     inline constexpr double ShadowStartPointEpsilonUu = 1.0;
 
-    /** Measured from where the agent actually stands, not from the first waypoint. CkNavigation
-     *  strips the start point, so a straight route installs as a SINGLE waypoint and a sum over the
-     *  array alone reads zero against a GroundNav plan that kept its start - the whole route as a
-     *  delta, on a pair that did not diverge at all. */
+    /** Measured from where the agent actually stands, not from the first waypoint, so a plan that
+     *  skipped its start point measures the same as one that kept it. */
     auto Get_PolylineLengthUu(
         const FVector&         InAgentLocation,
         const TArray<FVector>& InWaypoints) -> double

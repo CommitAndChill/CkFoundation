@@ -229,8 +229,8 @@ namespace ck
                 // branch, and zeroing it here would make the ladder unbounded.
                 InBlockDetect.DoResetProgressWindow();
 
-                // ExtractWaypoints strips the path's start point, so the incoming direction for
-                // Waypoints[0] has to come from the agent's own location at install time.
+                // Waypoints[0] is usually the path's own start and has no incoming segment, so its
+                // direction has to come from the agent's own location at install time.
                 InPathFollow._CurrentSegmentStart = InTransform.Get_Transform().GetLocation();
 
                 // This path was planned against every disc confirmed on Recast up to now. A disc

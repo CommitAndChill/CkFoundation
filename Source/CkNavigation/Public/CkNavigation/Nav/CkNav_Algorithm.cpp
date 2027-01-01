@@ -155,10 +155,25 @@ auto
     }
 
     ExtractWaypoints(Result, InStart, InAgentRadiusForFirstSkip, OutResult);
+
+    const auto HasNewRoute = OutResult._Status == ECk_Nav_PathStatus::Ready
+        || OutResult._Status == ECk_Nav_PathStatus::Partial;
+
+    if (HasNewRoute)
+    {
+        constexpr auto ReportedCorrectionUu = 3.0;
+        const auto CorrectionUu = AlignStartHeight(OutResult, StartProj.Location);
+
+        if (FMath::Abs(CorrectionUu) > ReportedCorrectionUu)
+        {
+            ck::nav::Verbose(TEXT("FindPathSync: route start moved [{}]uu in height onto the surface at [{}]"),
+                CorrectionUu, StartProj.Location);
+        }
+    }
+
     FinishWithDuration();
 
-    return OutResult._Status == ECk_Nav_PathStatus::Ready
-        || OutResult._Status == ECk_Nav_PathStatus::Partial;
+    return HasNewRoute;
 }
 
 // --------------------------------------------------------------------------------------------------------------------
@@ -226,6 +241,29 @@ auto
 
     OutResult._Waypoints = MoveTemp(NewWaypoints);
     OutResult._Status    = InNavResult.IsPartial() ? ECk_Nav_PathStatus::Partial : ECk_Nav_PathStatus::Ready;
+}
+
+// --------------------------------------------------------------------------------------------------------------------
+
+auto
+    FCk_Nav_Algorithm::
+    AlignStartHeight(
+        FCk_Nav_PathResult& InOutResult,
+        const FVector&      InSurfaceStart)
+        -> double
+{
+    if (InOutResult._Waypoints.IsEmpty())
+    { return 0.0; }
+
+    constexpr auto SamePointToleranceUu = 1.0;
+    auto& Start = InOutResult._Waypoints[0];
+
+    if (FVector::DistSquared2D(Start, InSurfaceStart) > FMath::Square(SamePointToleranceUu))
+    { return 0.0; }
+
+    const auto CorrectionUu = InSurfaceStart.Z - Start.Z;
+    Start.Z = InSurfaceStart.Z;
+    return CorrectionUu;
 }
 
 // --------------------------------------------------------------------------------------------------------------------
